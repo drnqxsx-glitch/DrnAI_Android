@@ -1,0 +1,4 @@
+Drn AI Android conversion — milestone 0.1
+Source base: Drn AI 3.7.7 (uploaded bot_v3.7.7.py)
+Deliverables: patched Telegram bot, local FastAPI backend, native Android Studio source, GitHub Actions APK build workflow.
+Not included: compiled APK (no Android SDK/Gradle available in build container), .env, database, API keys, Telegram bot token.

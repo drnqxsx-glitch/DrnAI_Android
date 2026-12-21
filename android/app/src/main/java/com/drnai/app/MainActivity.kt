@@ -1,0 +1,264 @@
+package com.drnai.app
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SupportAgent
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import org.json.JSONArray
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+private const val BASE_URL = "http://127.0.0.1:8765"
+private val http = OkHttpClient.Builder()
+    .connectTimeout(4, TimeUnit.SECONDS)
+    .readTimeout(90, TimeUnit.SECONDS)
+    .build()
+
+class MainActivity : ComponentActivity() {
+    private val prefs by lazy {
+        val key = MasterKey.Builder(this).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
+        EncryptedSharedPreferences.create(
+            this, "drn_secure_session", key,
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+        )
+    }
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            DrnTheme {
+                DrnApp(
+                    getToken = { prefs.getString("token", null) },
+                    saveToken = { prefs.edit().putString("token", it).apply() },
+                    clearToken = { prefs.edit().remove("token").apply() }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DrnTheme(content: @Composable () -> Unit) {
+    val bg = Color(0xFF0B1020)
+    val panel = Color(0xFF151D32)
+    MaterialTheme(
+        colorScheme = darkColorScheme(
+            primary = Color(0xFF8B7CFF),
+            secondary = Color(0xFF41D6C3),
+            background = bg,
+            surface = panel,
+            onBackground = Color(0xFFF2F4FF),
+            onSurface = Color(0xFFF2F4FF)
+        ),
+        content = content
+    )
+}
+
+private data class ChatLine(val role: String, val content: String)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearToken: () -> Unit) {
+    var token by remember { mutableStateOf(getToken()) }
+    var pairingCode by remember { mutableStateOf("") }
+    var userId by remember { mutableStateOf("") }
+    var balance by remember { mutableStateOf("—") }
+    var model by remember { mutableStateOf("—") }
+    var chatInput by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf("برای شروع، در تلگرام دستور /app_pair را ارسال کنید.") }
+    var busy by remember { mutableStateOf(false) }
+    var tab by remember { mutableStateOf("chat") }
+    val lines = remember { mutableStateListOf<ChatLine>() }
+    val scope = rememberCoroutineScope()
+
+    suspend fun api(path: String, method: String = "GET", body: JSONObject? = null, auth: Boolean = true): JSONObject =
+        withContext(Dispatchers.IO) {
+            val builder = Request.Builder().url(BASE_URL + path)
+            if (auth && token != null) builder.addHeader("Authorization", "Bearer $token")
+            if (body != null) {
+                builder.method(method, body.toString().toRequestBody("application/json".toMediaType()))
+            } else if (method != "GET") builder.method(method, ByteArray(0).toRequestBody(null))
+            val response = http.newCall(builder.build()).execute()
+            val text = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                val detail = try { JSONObject(text).optString("detail", text) } catch (_: Exception) { text }
+                throw IOException(detail.ifBlank { "HTTP ${response.code}" })
+            }
+            if (text.isBlank()) JSONObject() else JSONObject(text)
+        }
+
+    suspend fun refresh() {
+        val me = api("/v1/me")
+        userId = me.optString("user_id")
+        val w = api("/v1/wallet")
+        balance = w.optString("balance", "—")
+        val m = api("/v1/models")
+        model = m.optString("model_label", m.optString("model_id", "—"))
+    }
+
+    LaunchedEffect(token) {
+        if (token != null) {
+            try { refresh(); status = "اتصال برقرار است." }
+            catch (e: Exception) { status = e.message ?: "ارتباط با Backend برقرار نشد." }
+        }
+    }
+
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Column(Modifier.fillMaxSize().padding(18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                Column {
+                    Text("Drn AI", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                    Text("Android • 3.7.7", color = Color(0xFF9BA7C4), fontSize = 12.sp)
+                }
+                AssistChip(onClick = {
+                    scope.launch { busy = true; try { refresh(); status = "به‌روزرسانی شد." } catch(e: Exception) { status = e.message ?: "خطا" }; busy = false }
+                }, label = { Text("تازه‌سازی") }, leadingIcon = { Icon(Icons.Default.Refresh, null) })
+            }
+            Spacer(Modifier.height(14.dp))
+            if (token == null) {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(22.dp)) {
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("اتصال به حساب تلگرام", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                        Text("در گفت‌وگوی ربات Drn AI دستور /app_pair را بفرستید و کد ۸ رقمی را اینجا وارد کنید.", color = Color(0xFFB7C2DA))
+                        OutlinedTextField(
+                            value = pairingCode, onValueChange = { pairingCode = it.filter(Char::isDigit).take(8) },
+                            label = { Text("کد اتصال ۸ رقمی") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.fillMaxWidth(), singleLine = true
+                        )
+                        Button(
+                            enabled = pairingCode.length == 8 && !busy,
+                            onClick = {
+                                scope.launch {
+                                    busy = true
+                                    try {
+                                        val result = api("/v1/auth/pair", "POST", JSONObject().put("code", pairingCode), false)
+                                        val newToken = result.getString("access_token")
+                                        saveToken(newToken); token = newToken; pairingCode = ""
+                                        status = "اتصال با موفقیت انجام شد."
+                                    } catch (e: Exception) { status = e.message ?: "خطا در اتصال" }
+                                    busy = false
+                                }
+                            }, modifier = Modifier.fillMaxWidth()
+                        ) { Text(if (busy) "در حال اتصال..." else "اتصال حساب") }
+                    }
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    StatCard("موجودی کیف پول", "$balance توکن", Modifier.weight(1f), Icons.Default.AccountBalanceWallet)
+                    StatCard("مدل فعال", model, Modifier.weight(1f), Icons.Default.Chat)
+                }
+                Spacer(Modifier.height(12.dp))
+                TabRow(selectedTabIndex = if (tab == "chat") 0 else 1, containerColor = Color.Transparent) {
+                    Tab(selected = tab == "chat", onClick = { tab = "chat" }, text = { Text("گفت‌وگو") }, icon = { Icon(Icons.Default.Chat, null) })
+                    Tab(selected = tab == "wallet", onClick = { tab = "wallet" }, text = { Text("کیف پول") }, icon = { Icon(Icons.Default.AccountBalanceWallet, null) })
+                }
+                Spacer(Modifier.height(10.dp))
+                if (tab == "chat") {
+                    LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(lines) { line ->
+                            val mine = line.role == "user"
+                            Box(Modifier.fillMaxWidth(), contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(0.92f),
+                                    colors = CardDefaults.cardColors(containerColor = if (mine) Color(0xFF28385A) else MaterialTheme.colorScheme.surface),
+                                    shape = RoundedCornerShape(16.dp)
+                                ) { Text(line.content, Modifier.padding(12.dp), lineHeight = 22.sp) }
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = chatInput, onValueChange = { chatInput = it },
+                        modifier = Modifier.fillMaxWidth(), placeholder = { Text("پیامت را بنویس...") },
+                        maxLines = 4
+                    )
+                    Button(
+                        enabled = chatInput.isNotBlank() && !busy,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            val msg = chatInput.trim()
+                            chatInput = ""
+                            lines.add(ChatLine("user", msg))
+                            scope.launch {
+                                busy = true
+                                try {
+                                    val result = api("/v1/chat", "POST", JSONObject().put("message", msg))
+                                    lines.add(ChatLine("assistant", result.optString("answer")))
+                                    balance = api("/v1/wallet").optString("balance", balance)
+                                } catch (e: Exception) {
+                                    lines.add(ChatLine("assistant", "⚠️ ${e.message ?: "خطا"}"))
+                                }
+                                busy = false
+                            }
+                        }
+                    ) { Text(if (busy) "در حال پاسخ..." else "ارسال پیام") }
+                } else {
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(20.dp)) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("کیف پول Drn AI", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                            Text("موجودی: $balance توکن")
+                            Text("در این مرحله، مشاهده موجودی فعال است. پرداخت در نسخه بعدی رابط کاربری کامل می‌شود.", color = Color(0xFFB7C2DA))
+                            Button(onClick = {
+                                scope.launch { busy = true; try { refresh(); status = "کیف پول به‌روزرسانی شد." } catch(e: Exception) { status = e.message ?: "خطا" }; busy = false }
+                            }, modifier = Modifier.fillMaxWidth()) { Text("به‌روزرسانی موجودی") }
+                            OutlinedButton(onClick = {
+                                clearToken(); token = null; userId = ""; balance = "—"; lines.clear()
+                            }, modifier = Modifier.fillMaxWidth()) { Text("قطع اتصال حساب") }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(status, color = Color(0xFF9BA7C4), fontSize = 12.sp)
+            if (token != null) {
+                TextButton(onClick = {
+                    scope.launch {
+                        try {
+                            val s = api("/v1/support")
+                            status = s.optString("message")
+                        } catch (e: Exception) { status = e.message ?: "پشتیبانی در دسترس نیست." }
+                    }
+                }) { Icon(Icons.Default.SupportAgent, null); Spacer(Modifier.width(6.dp)); Text("پشتیبانی @Drnqx") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatCard(title: String, value: String, modifier: Modifier = Modifier, icon: androidx.compose.ui.graphics.vector.ImageVector) {
+    Card(modifier, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(18.dp)) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(icon, null, tint = MaterialTheme.colorScheme.secondary)
+            Text(title, color = Color(0xFFB7C2DA), fontSize = 12.sp)
+            Text(value, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 2)
+        }
+    }
+}
