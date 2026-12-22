@@ -2,6 +2,7 @@ import importlib.util
 import os
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 # The production module validates the configured administrator at import time.
