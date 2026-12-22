@@ -1,6 +1,0 @@
-nohup: ignoring input
-python-dotenv could not parse statement starting at line 31
-2026-12-21 23:01:58,155 INFO telegram.ext.Application: Application started
-2026-12-21 23:01:57,761 INFO telegram.ext.Application: Application is stopping. This might take a moment.
-2026-12-21 23:01:57,762 INFO telegram.ext.Application: Application.stop() complete
-Drn AI v3.7.1 started...
