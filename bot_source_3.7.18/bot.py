@@ -4139,7 +4139,7 @@ def _profit_report_html(lang="fa"):
             f"➕ Total purchased: <b>{wallet_row[1]/10:.1f} tokens</b>\n"
             f"➖ Total spent: <b>{wallet_row[2]/10:.1f} tokens</b>\n"
             f"📈 Recorded profit ({PROFIT_MODE} {PROFIT_PERCENT:.0f}%): <b>{ledger_row[2]/10:.1f} tokens</b>\n"
-            f"🏦 Est. provider cost: <b>{ledger_row[3]:,.0f} Toman</b>\n"
+            f"🏦 Recorded provider cost: <b>{ledger_row[3]:,.0f} Toman</b>\n"
             f"🧾 Paid requests: {ledger_row[0]}"
         )
     return (
@@ -4149,7 +4149,7 @@ def _profit_report_html(lang="fa"):
         f"مجموع ➕ توکن خریداری‌شده: <b>{wallet_row[1]/10:.1f} توکن</b>\n"
         f"مجموع ➖ مصرف ثبت‌شده: <b>{wallet_row[2]/10:.1f} توکن</b>\n"
         f"سود 📈 ثبت‌شده ({PROFIT_MODE} {PROFIT_PERCENT:.0f}%): <b>{ledger_row[2]/10:.1f} توکن</b>\n"
-        f"هزینه 🏦 تخمینی ارائه‌دهنده: <b>{ledger_row[3]:,.0f} تومان</b>\n"
+        f"هزینه 🏦 ثبت‌شده ارائه‌دهنده: <b>{ledger_row[3]:,.0f} تومان</b>\n"
         f"تعداد 🧾 درخواست‌های پولی ثبت‌شده: {ledger_row[0]}"
     )
 
@@ -4409,7 +4409,7 @@ async def profit_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"مجموع ➕ توکن خریداری‌شده: <b>{wallet_row[1]/10:.1f} توکن</b>\n"
         f"مجموع ➖ مصرف ثبت‌شده: <b>{wallet_row[2]/10:.1f} توکن</b>\n"
         f"سود 📈 ثبت‌شده ({PROFIT_MODE} {PROFIT_PERCENT:.0f}%): <b>{ledger_row[2]/10:.1f} توکن</b>\n"
-        f"هزینه 🏦 تخمینی ارائه‌دهنده: <b>{ledger_row[3]:,.0f} تومان</b>\n"
+        f"هزینه 🏦 ثبت‌شده ارائه‌دهنده: <b>{ledger_row[3]:,.0f} تومان</b>\n"
         f"تعداد 🧾 درخواست‌های پولی ثبت‌شده: {ledger_row[0]}"
     )
     await update.effective_message.reply_text(text, parse_mode="HTML")
