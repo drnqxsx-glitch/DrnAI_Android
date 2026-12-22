@@ -1,6 +1,8 @@
 package com.drnai.app
 
 import android.os.Bundle
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -17,6 +19,7 @@ import androidx.compose.material.icons.filled.SupportAgent
 import coil.compose.AsyncImage
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -98,6 +101,11 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
     var modelCatalog by remember { mutableStateOf<JSONArray?>(null) }
     var imagePrompt by remember { mutableStateOf("") }
     var imageUrl by remember { mutableStateOf("") }
+    var selectedPackage by remember { mutableIntStateOf(100) }
+    var invoiceId by remember { mutableStateOf("") }
+    var paymentUrl by remember { mutableStateOf("") }
+    var invoiceInfo by remember { mutableStateOf("") }
+    val localContext = LocalContext.current
     var chatInput by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("برای شروع، در تلگرام دستور /app_pair را ارسال کنید.") }
     var busy by remember { mutableStateOf(false) }
@@ -317,7 +325,49 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("کیف پول Drn AI", fontSize = 20.sp, fontWeight = FontWeight.Bold)
                             Text("موجودی: $balance توکن")
-                            Text("در این مرحله، مشاهده موجودی فعال است. پرداخت در نسخه بعدی رابط کاربری کامل می‌شود.", color = Color(0xFFB7C2DA))
+                            Text("بستهٔ شارژ را انتخاب کن. تأیید پرداخت فقط از سمت درگاه انجام می‌شود.", color = Color(0xFFB7C2DA))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(50, 100, 250).forEach { amount ->
+                                    FilterChip(selected = selectedPackage == amount, onClick = { selectedPackage = amount }, label = { Text("$amount") })
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(500, 1000).forEach { amount ->
+                                    FilterChip(selected = selectedPackage == amount, onClick = { selectedPackage = amount }, label = { Text("$amount") })
+                                }
+                            }
+                            Button(enabled = !busy, onClick = {
+                                scope.launch {
+                                    busy = true
+                                    try {
+                                        val result = api("/v1/wallet/invoice/$selectedPackage", "POST", JSONObject())
+                                        invoiceId = result.optString("invoice_id")
+                                        paymentUrl = result.optString("payment_url")
+                                        invoiceInfo = "فاکتور #$invoiceId\nمبلغ: ${result.optString("amount_rial")} ریال\nوضعیت: ${result.optString("status")}\nاطلاعات پرداخت: ${result.optString("bank_details")}"
+                                        status = if (paymentUrl.isNotBlank()) "فاکتور ساخته شد؛ پرداخت را در درگاه انجام بده." else "فاکتور ساخته شد؛ اطلاعات پرداخت را بررسی کن."
+                                    } catch (e: Exception) { status = e.message ?: "ساخت فاکتور ناموفق بود." }
+                                    busy = false
+                                }
+                            }, modifier = Modifier.fillMaxWidth()) { Text("ساخت فاکتور شارژ $selectedPackage توکن") }
+                            if (invoiceInfo.isNotBlank()) {
+                                Text(invoiceInfo, color = Color(0xFFB7C2DA))
+                                if (paymentUrl.startsWith("https://")) {
+                                    Button(onClick = {
+                                        localContext.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(paymentUrl)))
+                                    }, modifier = Modifier.fillMaxWidth()) { Text("رفتن به درگاه پرداخت") }
+                                }
+                                Button(enabled = !busy && invoiceId.isNotBlank(), onClick = {
+                                    scope.launch {
+                                        busy = true
+                                        try {
+                                            val result = api("/v1/wallet/invoice/$invoiceId/verify", "POST", JSONObject())
+                                            status = "وضعیت فاکتور: ${result.optString("status")}"
+                                            if (result.optString("status") == "approved") { refresh(); invoiceInfo = "پرداخت تأیید شد؛ ${result.optString("tokens")} توکن به کیف پول اضافه شد." }
+                                        } catch (e: Exception) { status = e.message ?: "بررسی پرداخت ناموفق بود." }
+                                        busy = false
+                                    }
+                                }, modifier = Modifier.fillMaxWidth()) { Text("بررسی وضعیت پرداخت") }
+                            }
                             Button(onClick = {
                                 scope.launch { busy = true; try { refresh(); status = "کیف پول به‌روزرسانی شد." } catch(e: Exception) { status = e.message ?: "خطا" }; busy = false }
                             }, modifier = Modifier.fillMaxWidth()) { Text("به‌روزرسانی موجودی") }
