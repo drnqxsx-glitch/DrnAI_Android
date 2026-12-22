@@ -5,7 +5,7 @@ import asyncio
 from datetime import datetime, timezone, timedelta
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException, Depends, Header
+from fastapi import FastAPI, HTTPException, Depends, Header, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 import bot
@@ -39,6 +39,11 @@ def init_app_conversations():
         columns = {row["name"] for row in c.execute("PRAGMA table_info(app_chat_messages)").fetchall()}
         if "conversation_id" not in columns:
             c.execute("ALTER TABLE app_chat_messages ADD COLUMN conversation_id INTEGER")
+        c.execute("""CREATE TABLE IF NOT EXISTS app_pair_attempts (
+            client_key TEXT PRIMARY KEY,
+            window_started_at TEXT NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0
+        )""")
         c.execute("CREATE INDEX IF NOT EXISTS idx_app_conversations_user ON app_conversations(user_id, updated_at)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_app_messages_conversation ON app_chat_messages(conversation_id, id)")
         legacy_users = c.execute(
@@ -84,12 +89,32 @@ async def current_user(authorization: Optional[str] = Header(default=None)) -> i
     token_hash = digest(token)
     now = utcnow().isoformat()
     with bot.db() as c:
-        row = c.execute("SELECT user_id FROM app_sessions WHERE token_hash=?", (token_hash,)).fetchone()
+        row = c.execute(
+            "SELECT user_id,created_at,last_used_at FROM app_sessions WHERE token_hash=?",
+            (token_hash,)
+        ).fetchone()
         if not row:
             raise HTTPException(401, "نشست منقضی یا نامعتبر است؛ دوباره اتصال را انجام دهید.")
-        cur = c.execute("UPDATE app_sessions SET last_used_at=? WHERE token_hash=?", (now, token_hash))
-        if cur.rowcount != 1:
-            raise HTTPException(401, "نشست نامعتبر است؛ دوباره اتصال را انجام دهید.")
+        try:
+            created = datetime.fromisoformat(row["created_at"])
+            last_used = datetime.fromisoformat(row["last_used_at"])
+            if created.tzinfo is None:
+                created = created.replace(tzinfo=timezone.utc)
+            if last_used.tzinfo is None:
+                last_used = last_used.replace(tzinfo=timezone.utc)
+            current = utcnow()
+            expired = (current - created.astimezone(timezone.utc) > timedelta(days=90)
+                       or current - last_used.astimezone(timezone.utc) > timedelta(days=30))
+        except (TypeError, ValueError):
+            expired = True
+        if expired:
+            c.execute("DELETE FROM app_sessions WHERE token_hash=?", (token_hash,))
+        else:
+            cur = c.execute("UPDATE app_sessions SET last_used_at=? WHERE token_hash=?", (now, token_hash))
+            if cur.rowcount != 1:
+                raise HTTPException(401, "نشست نامعتبر است؛ دوباره اتصال را انجام دهید.")
+    if expired:
+        raise HTTPException(401, "نشست منقضی شده است؛ دوباره اتصال را انجام دهید.")
     return int(row["user_id"])
 
 @app.get("/health")
@@ -97,38 +122,65 @@ async def health():
     return {"ok": True, "service": "Drn AI Local API", "version": "3.8.0", "bot_version": bot.BOT_VERSION}
 
 @app.post("/v1/auth/pair")
-async def pair(req: PairRequest):
+async def pair(req: PairRequest, request: Request):
     now = utcnow()
+    client_host = request.client.host if request.client else "unknown"
+    client_key = digest("drnai-pair:" + client_host)
+    cutoff = (now - timedelta(minutes=10)).isoformat()
+    blocked = False
+    with bot.db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        attempt = c.execute(
+            "SELECT window_started_at,attempts FROM app_pair_attempts WHERE client_key=?",
+            (client_key,)
+        ).fetchone()
+        if attempt and str(attempt["window_started_at"]) > cutoff and int(attempt["attempts"]) >= 10:
+            blocked = True
+        elif attempt and str(attempt["window_started_at"]) > cutoff:
+            c.execute("UPDATE app_pair_attempts SET attempts=attempts+1 WHERE client_key=?", (client_key,))
+        else:
+            c.execute(
+                "INSERT INTO app_pair_attempts(client_key,window_started_at,attempts) VALUES(?,?,1) "
+                "ON CONFLICT(client_key) DO UPDATE SET window_started_at=excluded.window_started_at,attempts=1",
+                (client_key, now.isoformat())
+            )
+    if blocked:
+        raise HTTPException(429, "تعداد تلاش‌های اتصال بیش از حد مجاز است؛ ۱۰ دقیقه دیگر تلاش کنید.")
+
     code_hash = digest(req.code)
     token = secrets.token_urlsafe(40)
     token_hash = digest(token)
+    expired_code = False
+    uid = None
     with bot.db() as c:
-        # Serialize redemption across API workers: one pairing code can create
-        # exactly one session, even when two requests arrive simultaneously.
         c.execute("BEGIN IMMEDIATE")
         row = c.execute(
-            "SELECT user_id, expires_at FROM app_pair_codes WHERE code_hash=?",
+            "SELECT user_id,expires_at FROM app_pair_codes WHERE code_hash=?",
             (code_hash,)
         ).fetchone()
         if not row:
             raise HTTPException(400, "کد اتصال اشتباه است یا قبلاً استفاده شده.")
         try:
             expires = datetime.fromisoformat(row["expires_at"])
-        except Exception:
+            if expires.tzinfo is None:
+                expires = expires.replace(tzinfo=timezone.utc)
+        except (TypeError, ValueError):
             expires = now - timedelta(seconds=1)
-        if expires.tzinfo is None:
-            expires = expires.replace(tzinfo=timezone.utc)
         if expires <= now:
             c.execute("DELETE FROM app_pair_codes WHERE code_hash=?", (code_hash,))
-            raise HTTPException(400, "مهلت کد اتصال تمام شده است. در تلگرام /app_pair را دوباره بزنید.")
-        uid = int(row["user_id"])
-        deleted = c.execute("DELETE FROM app_pair_codes WHERE code_hash=?", (code_hash,))
-        if deleted.rowcount != 1:
-            raise HTTPException(409, "این کد اتصال قبلاً استفاده شده است.")
-        c.execute(
-            "INSERT INTO app_sessions(token_hash,user_id,created_at,last_used_at) VALUES(?,?,?,?)",
-            (token_hash, uid, now.isoformat(), now.isoformat())
-        )
+            expired_code = True
+        else:
+            uid = int(row["user_id"])
+            deleted = c.execute("DELETE FROM app_pair_codes WHERE code_hash=?", (code_hash,))
+            if deleted.rowcount != 1:
+                raise HTTPException(409, "این کد اتصال قبلاً استفاده شده است.")
+            c.execute(
+                "INSERT INTO app_sessions(token_hash,user_id,created_at,last_used_at) VALUES(?,?,?,?)",
+                (token_hash, uid, now.isoformat(), now.isoformat())
+            )
+            c.execute("DELETE FROM app_pair_attempts WHERE client_key=?", (client_key,))
+    if expired_code:
+        raise HTTPException(400, "مهلت کد اتصال تمام شده است. در تلگرام /app_pair را دوباره بزنید.")
     return {"access_token": token, "token_type": "bearer", "user_id": uid}
 
 @app.get("/v1/me")
@@ -372,7 +424,7 @@ async def chat(req: ChatRequest, uid: int = Depends(current_user)):
             }
         except Exception as exc:
             bot.record_usage(uid, provider, model, "text", status="error", detail=f"Android app: {exc}")
-            raise HTTPException(502, str(exc)[:1200])
+            raise HTTPException(502, "سرویس هوش مصنوعی موقتاً در دسترس نیست؛ دوباره تلاش کنید.")
 
 @app.get("/v1/history")
 async def history(conversation_id: Optional[int] = None, uid: int = Depends(current_user)):
