@@ -1,5 +1,6 @@
 import os
 import hashlib
+import re
 import secrets
 import asyncio
 from datetime import datetime, timezone, timedelta
@@ -357,6 +358,10 @@ async def chat(req: ChatRequest, uid: int = Depends(current_user)):
                     "DELETE FROM app_chat_messages WHERE user_id=? AND conversation_id=? AND id NOT IN "
                     "(SELECT id FROM app_chat_messages WHERE user_id=? AND conversation_id=? ORDER BY id DESC LIMIT 40)",
                     (uid, conversation_id, uid, conversation_id)
+                )
+                c.execute(
+                    "UPDATE app_conversations SET updated_at=? WHERE user_id=? AND conversation_id=?",
+                    (now_iso, uid, conversation_id),
                 )
             bot.record_usage(uid, used_provider, used_model, "text", usage, "ok", detail="Android local app")
             bot.free_usage_add(uid, "text")
