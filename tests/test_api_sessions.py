@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import patch, AsyncMock
 
 os.environ.setdefault("ADMIN_ID", "999999999")
 ROOT = Path(__file__).resolve().parents[1]
