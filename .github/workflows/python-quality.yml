@@ -44,3 +44,24 @@ jobs:
         run: PYTHONPATH=backend python -c "import api_server; print(api_server.app.title)"
       - name: Test wallet atomicity and idempotency
         run: python -m unittest discover -s tests -v
+
+  android-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Assemble Android debug APK
+        run: gradle -p android assembleDebug
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: DrnAI-4.2.0-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
