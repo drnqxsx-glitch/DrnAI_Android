@@ -7,7 +7,7 @@ STAMP="$(date -u +%Y%m%d_%H%M%S)"
 STAGE="$TARGET_DIR/.drnai_stage_$STAMP"
 BACKUP="$TARGET_DIR/backups/pre_3.8.0_$STAMP"
 
-for f in bot.py requirements.txt start.sh; do
+for f in bot.py requirements-telegram.txt start.sh; do
   [[ -f "$SCRIPT_DIR/$f" ]] || { echo "Missing release file: $f" >&2; exit 1; }
 done
 [[ -d "$TARGET_DIR" ]] || { echo "Install directory not found: $TARGET_DIR" >&2; exit 1; }
@@ -19,7 +19,7 @@ cleanup() { rm -rf "$STAGE"; }
 trap cleanup EXIT
 
 cp "$SCRIPT_DIR/bot.py" "$STAGE/bot.py"
-cp "$SCRIPT_DIR/requirements.txt" "$STAGE/requirements.txt"
+cp "$SCRIPT_DIR/requirements-telegram.txt" "$STAGE/requirements.txt"
 cp "$SCRIPT_DIR/start.sh" "$STAGE/start.sh"
 python -m py_compile "$STAGE/bot.py"
 
