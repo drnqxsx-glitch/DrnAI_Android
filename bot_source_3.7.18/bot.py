@@ -4772,6 +4772,68 @@ async def backup_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text("بک‌آپ ✅ ساخته شد: " + path)
 
 
+def _daily_report_text(days=7, lang="fa"):
+    days = max(1, min(30, int(days)))
+    is_en = lang == "en"
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    with db() as c:
+        usage_rows = c.execute(
+            "SELECT substr(ts,1,10) AS day, COUNT(*) AS requests, "
+            "SUM(CASE WHEN status='ok' THEN 1 ELSE 0 END) AS success, "
+            "SUM(CASE WHEN status='error' THEN 1 ELSE 0 END) AS errors "
+            "FROM usage WHERE ts>=? GROUP BY substr(ts,1,10) ORDER BY day DESC LIMIT ?",
+            (cutoff, days),
+        ).fetchall()
+        paid_rows = c.execute(
+            "SELECT substr(ts,1,10) AS day, COUNT(*) AS requests, "
+            "COALESCE(SUM(sale_tenths),0) AS sales, "
+            "COALESCE(SUM(profit_tenths),0) AS profit, "
+            "COALESCE(SUM(provider_cost_toman),0) AS cost "
+            "FROM paid_ledger WHERE ts>=? GROUP BY substr(ts,1,10) ORDER BY day DESC LIMIT ?",
+            (cutoff, days),
+        ).fetchall()
+        model_rows = c.execute(
+            "SELECT model, COUNT(*) AS n FROM usage WHERE ts>=? AND status='ok' "
+            "GROUP BY model ORDER BY n DESC LIMIT 5", (cutoff,)
+        ).fetchall()
+    paid = {str(row["day"]): row for row in paid_rows}
+    lines = [("📊 Daily operations & billing report" if is_en else "📊 گزارش روزانه عملکرد و مالی"),
+             ("Window: last " if is_en else "بازه: ") + str(days) + (" days" if is_en else " روز اخیر"), ""]
+    if not usage_rows:
+        lines.append("No usage records." if is_en else "در این بازه مصرفی ثبت نشده است.")
+    for row in usage_rows:
+        day = str(row["day"])
+        p = paid.get(day)
+        sales = int(p["sales"]) / 10 if p else 0
+        profit = int(p["profit"]) / 10 if p else 0
+        cost = float(p["cost"]) if p else 0
+        if is_en:
+            lines.append(f"{day}: {row['requests']} req · {row['success'] or 0} OK · {row['errors'] or 0} errors · {sales:.1f} tokens sales · {profit:.1f} tokens profit · {cost:,.0f} Toman cost")
+        else:
+            lines.append(f"{day}: {row['requests']} درخواست · {row['success'] or 0} موفق · {row['errors'] or 0} خطا · فروش {sales:.1f} توکن · سود {profit:.1f} توکن · هزینه {cost:,.0f} تومان")
+    lines.extend(["", "Top models:" if is_en else "مدل‌های پرتکرار:"])
+    if model_rows:
+        lines.extend([f"• {short_model_name(row['model'])}: {row['n']}" for row in model_rows])
+    else:
+        lines.append("No successful model requests." if is_en else "درخواست موفقی برای مدل‌ها ثبت نشده است.")
+    lines.append("Profit is unverified/zero where upstream actual cost was unavailable." if is_en else "در مواردی که هزینه واقعی ارائه‌دهنده موجود نبوده، سود تأییدنشده و صفر ثبت شده است.")
+    return "\\n".join(lines)
+
+async def daily_report_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    uid = update.effective_user.id if update.effective_user else 0
+    lang = get_user_lang(uid, context)
+    if uid != ADMIN_ID:
+        await update.effective_message.reply_text(t(lang, "admin_denied"))
+        return
+    days = 7
+    if context.args:
+        try:
+            days = max(1, min(30, int(context.args[0])))
+        except ValueError:
+            await update.effective_message.reply_text("قالب: /daily [1-30]")
+            return
+    await update.effective_message.reply_text(_daily_report_text(days, lang), parse_mode="HTML")
+
 async def profit_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id if update.effective_user else 0
     lang = get_user_lang(uid, context)
@@ -5212,6 +5274,7 @@ def main():
     app.add_handler(CommandHandler("payments", payments_command))
     app.add_handler(CommandHandler("backup", backup_command))
     app.add_handler(CommandHandler("profit", profit_command))
+    app.add_handler(CommandHandler("daily", daily_report_command))
     app.add_handler(CommandHandler("promo", promo_command))
     app.add_handler(CommandHandler("reconcile", reconcile_command))
     app.add_handler(CommandHandler("ledger", ledger_command))
