@@ -88,7 +88,7 @@ def _install_fa_emoji_outbound_fix():
 load_dotenv()
 
 import logging
-BOT_VERSION = "3.7.18"
+BOT_VERSION = "4.2.0"
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
