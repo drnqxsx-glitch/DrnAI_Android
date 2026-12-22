@@ -86,7 +86,7 @@ def _install_fa_emoji_outbound_fix():
 load_dotenv()
 
 import logging
-BOT_VERSION = "3.7.18"
+BOT_VERSION = "3.8.0"
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
@@ -4430,7 +4430,7 @@ async def sync_kaya_catalog(force=False):
     """Fetch every KayaAI catalog page (/models/page/N) and atomically upsert prices."""
     from urllib.parse import urljoin
     base_url = "https://kayaai.ir/models"
-    headers = {"User-Agent": "DrnAI/3.7.13 pricing-sync"}
+    headers = {"User-Agent": "DrnAI/3.8.0 pricing-sync"}
     timeout = httpx.Timeout(35.0, connect=15.0)
     pages = [base_url]
     seen_pages = set()
