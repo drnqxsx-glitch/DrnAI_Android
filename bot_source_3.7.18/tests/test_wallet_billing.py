@@ -80,6 +80,31 @@ class WalletSettlementTests(unittest.TestCase):
         self.assertFalse(bot.free_usage_commit(reservations[1]))
         bot.free_usage_release(replacement)
 
+    def test_gross_margin_is_exactly_25_percent_and_rounds_up(self):
+        sale = bot.apply_profit(100)
+        self.assertEqual(str(sale), "133.3333333333333333333333333")
+        self.assertEqual(bot.toman_to_wallet_tenths(sale), 14)
+
+    def test_stale_model_rate_fails_closed(self):
+        old = (datetime.now(timezone.utc) - timedelta(days=2)).isoformat()
+        with bot.db() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO kaya_model_rates(model,input_toman_m,output_toman_m,source,synced_at) "
+                "VALUES('test/model',100,200,'test',?)",
+                (old,),
+            )
+        self.assertIsNone(bot.kaya_model_rates("test/model"))
+
+    def test_fresh_model_rate_is_accepted(self):
+        fresh = datetime.now(timezone.utc).isoformat()
+        with bot.db() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO kaya_model_rates(model,input_toman_m,output_toman_m,source,synced_at) "
+                "VALUES('test/model',100,200,'test',?)",
+                (fresh,),
+            )
+        self.assertEqual(bot.kaya_model_rates("test/model"), (100.0, 200.0))
+
 
 if __name__ == "__main__":
     unittest.main()
