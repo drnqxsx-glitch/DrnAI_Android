@@ -86,7 +86,7 @@ def _install_fa_emoji_outbound_fix():
 load_dotenv()
 
 import logging
-BOT_VERSION = "3.7.18"
+BOT_VERSION = "3.8.0"
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
@@ -107,12 +107,6 @@ TOKEN_PRICE_RIAL = max(1, int(os.getenv("TOKEN_PRICE_RIAL", "1000")))
 
 # KayaAI rates supplied by the bot owner (Toman per 1M API tokens).
 # Sale price targets a 25% gross margin: provider_cost / 0.75.
-KAYA_RATES_TOMAN_PER_M = {
-    "deepseek/deepseek-v4.1-flash-1017": (46621.344, 139864.032),
-    "openai/gpt-6.3-astra": (3805824.0, 19029120.0),
-    "google/gemini-nano-banana-3": (710777.0, 3553884.0),
-    "google/gemini-3.1-flash-lite-image": (59231.0, 355388.0),
-}
 WALLET_TOMAN_PER_TOKEN = TOKEN_PRICE_RIAL / 10.0
 PAID_TEXT_MAX_OUTPUT_TOKENS = max(128, min(4096, int(os.getenv("PAID_TEXT_MAX_OUTPUT_TOKENS", "2048"))))
 PAID_WEB_SEARCH_ENABLED = os.getenv("PAID_WEB_SEARCH_ENABLED", "1").strip() != "0"
@@ -124,56 +118,80 @@ PAID_WEB_SEARCH_QUERY_MODEL = os.getenv("PAID_WEB_SEARCH_QUERY_MODEL", "deepseek
 # --- Profit rule -----------------------------------------------------------
 # PROFIT_MODE=margin : profit is PROFIT_PERCENT of the SALE price (price = cost / 0.75 for 25%).
 # PROFIT_MODE=markup : profit is PROFIT_PERCENT on top of COST     (price = cost * 1.25 for 25%).
-PROFIT_PERCENT = float(os.getenv("PROFIT_PERCENT", "25"))
-PROFIT_MODE = os.getenv("PROFIT_MODE", "margin").strip().lower()
-KAYA_TOMAN_PER_CREDIT = float(os.getenv("KAYA_TOMAN_PER_CREDIT", "472.46"))
+PROFIT_PERCENT = 25.0
+PROFIT_MODE = "margin"
 
-def kaya_credit_toman_rate():
-    """Return latest verified KayaAI credit conversion from DB; env value is bootstrap only."""
+def kaya_credit_toman_rate(max_age_hours=24):
+    """Return only a recently synchronized live KayaAI credit conversion; never estimate."""
     try:
         with db() as c:
-            row = c.execute("SELECT toman_per_credit FROM kaya_credit_fx WHERE id=1 AND status='ok'").fetchone()
-        if row and math.isfinite(float(row[0])) and 100.0 <= float(row[0]) <= 2000.0:
-            return float(row[0])
-    except Exception:
-        pass
-    return KAYA_TOMAN_PER_CREDIT
-
-def apply_profit(provider_toman: float) -> float:
-    p = max(0.0, min(90.0, PROFIT_PERCENT)) / 100.0
-    if PROFIT_MODE == "markup":
-        return provider_toman * (1.0 + p)
-    return provider_toman / (1.0 - p)
-
-def toman_to_wallet_tenths(sale_toman: float) -> int:
-    import math
-    return int(math.ceil(sale_toman / (TOKEN_PRICE_RIAL / 100.0) - 1e-12))
-
-def kaya_model_rates(model):
-    """Use synchronized KayaAI rates; legacy constants are only a pre-sync bootstrap."""
-    try:
-        with db() as c:
-            row = c.execute("SELECT input_toman_m, output_toman_m FROM kaya_model_rates WHERE model=?", (model,)).fetchone()
-            sync = c.execute("SELECT status FROM kaya_price_sync WHERE id=1").fetchone()
-        if row and float(row[0]) > 0 and float(row[1]) > 0:
-            return float(row[0]), float(row[1])
-        # Once a catalog snapshot exists, never silently price an unlisted model
-        # from an old hard-coded rate: fail closed instead of risking a loss.
-        if sync and sync[0] == "ok":
+            row = c.execute(
+                "SELECT toman_per_credit,synced_at FROM kaya_credit_fx WHERE id=1 AND status='ok'"
+            ).fetchone()
+        if not row:
             return None
+        rate = float(row["toman_per_credit"])
+        stamp = datetime.fromisoformat(str(row["synced_at"]))
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        age = (datetime.now(timezone.utc) - stamp.astimezone(timezone.utc)).total_seconds()
+        if not math.isfinite(rate) or not 100.0 <= rate <= 2000.0 or age < 0 or age > max_age_hours * 3600:
+            return None
+        return rate
     except Exception:
-        pass
-    return KAYA_RATES_TOMAN_PER_M.get(model)
+        return None
+
+def apply_profit(provider_toman):
+    """Apply exactly 25% gross margin using decimal arithmetic."""
+    from decimal import Decimal
+    cost = Decimal(str(provider_toman))
+    if not cost.is_finite() or cost < 0:
+        raise ValueError("provider cost must be a finite non-negative amount")
+    return cost / Decimal("0.75")
+
+def toman_to_wallet_tenths(sale_toman):
+    """Round the sale amount upward to the smallest 0.1-token wallet unit."""
+    from decimal import Decimal, ROUND_CEILING
+    amount = Decimal(str(sale_toman))
+    unit = Decimal(TOKEN_PRICE_RIAL) / Decimal(100)
+    if not amount.is_finite() or amount < 0 or unit <= 0:
+        raise ValueError("invalid wallet sale amount")
+    return int((amount / unit).to_integral_value(rounding=ROUND_CEILING))
+
+def kaya_model_rates(model, max_age_hours=24):
+    """Return only fresh rates synchronized from KayaAI; no hard-coded fallback."""
+    try:
+        with db() as c:
+            row = c.execute(
+                "SELECT input_toman_m,output_toman_m,synced_at FROM kaya_model_rates WHERE model=?",
+                (str(model),)
+            ).fetchone()
+        if not row:
+            return None
+        input_rate = float(row["input_toman_m"])
+        output_rate = float(row["output_toman_m"])
+        stamp = datetime.fromisoformat(str(row["synced_at"]))
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        age = (datetime.now(timezone.utc) - stamp.astimezone(timezone.utc)).total_seconds()
+        if (not math.isfinite(input_rate) or not math.isfinite(output_rate)
+                or input_rate <= 0 or output_rate <= 0
+                or age < 0 or age > max_age_hours * 3600):
+            return None
+        return input_rate, output_rate
+    except Exception:
+        return None
 
 def kaya_charge_tenths(model, input_tokens, output_tokens):
     """Return wallet tenths (10 Toman each), targeting 25% gross margin."""
     rates = kaya_model_rates(model)
     if rates is None:
         raise RuntimeError(f"برای مدل {model} تعرفه معتبر تعریف نشده است؛ هزینه‌ای کسر نشد.")
+    from decimal import Decimal
     provider_toman = (
-        max(0, int(input_tokens)) * rates[0]
-        + max(0, int(output_tokens)) * rates[1]
-    ) / 1_000_000
+        Decimal(max(0, int(input_tokens))) * Decimal(str(rates[0]))
+        + Decimal(max(0, int(output_tokens))) * Decimal(str(rates[1]))
+    ) / Decimal(1_000_000)
     return toman_to_wallet_tenths(apply_profit(provider_toman))
 
 def usage_token_counts(usage):
@@ -195,38 +213,43 @@ def usage_token_counts(usage):
     return inp, out
 
 def kaya_cost_to_wallet_tenths(usage):
-    """Convert KayaAI's actual API credit cost to wallet tenths (0.1 Toman)."""
+    """Convert verified KayaAI API credits to wallet units; unknown cost is never estimated."""
     if not isinstance(usage, dict):
         return None
-
-    cost = usage.get("cost")
-    if cost is None:
+    raw = usage.get("cost")
+    if raw is None:
         details = usage.get("cost_details") or {}
         if isinstance(details, dict):
-            cost = details.get("upstream_inference_cost")
-
+            raw = details.get("upstream_inference_cost")
     try:
-        cost = float(cost)
-    except (TypeError, ValueError):
+        from decimal import Decimal, InvalidOperation
+        credits = Decimal(str(raw))
+    except (InvalidOperation, TypeError, ValueError):
         return None
-
-    # Missing, zero, negative, NaN or infinite cost must never be billed.
-    import math
-    if not math.isfinite(cost) or cost <= 0:
+    if not credits.is_finite() or credits <= 0:
         return None
+    fx_rate = kaya_credit_toman_rate()
+    if fx_rate is None:
+        return None
+    return toman_to_wallet_tenths(apply_profit(credits * Decimal(str(fx_rate))))
 
-    if not math.isfinite(KAYA_TOMAN_PER_CREDIT) or KAYA_TOMAN_PER_CREDIT <= 0:
-        raise RuntimeError("نرخ تبدیل اعتبار KayaAI معتبر نیست.")
-    return toman_to_wallet_tenths(apply_profit(cost * kaya_credit_toman_rate()))
 
-
-def wallet_settle(user_id, reserved_tenths, final_tenths, kind, description):
-    """Adjust an existing reservation to actual cost without changing request counters."""
+def wallet_settle(user_id, reserved_tenths, final_tenths, kind, description, settlement_key=None):
+    """Atomically settle one reservation; an optional key makes retries idempotent."""
     reserved_tenths, final_tenths = int(reserved_tenths), int(final_tenths)
+    if reserved_tenths < 0 or final_tenths < 0:
+        raise ValueError("wallet settlement amounts cannot be negative")
     delta = final_tenths - reserved_tenths
     shortfall = 0
     now = datetime.now(timezone.utc).isoformat()
     with db() as c:
+        if settlement_key:
+            cur = c.execute(
+                "INSERT OR IGNORE INTO wallet_settlements(settlement_key,user_id,created_at) VALUES(?,?,?)",
+                (str(settlement_key), int(user_id), now),
+            )
+            if cur.rowcount != 1:
+                return False, 0
         if delta > 0:
             c.execute("INSERT OR IGNORE INTO wallets(user_id) VALUES(?)", (user_id,))
             cur = c.execute(
@@ -422,6 +445,11 @@ def init_db():
             user_id INTEGER NOT NULL, day TEXT NOT NULL, kind TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY (user_id, day, kind)
         )""")
+        c.execute("""CREATE TABLE IF NOT EXISTS free_usage_reservations (
+            reservation_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, day TEXT NOT NULL,
+            kind TEXT NOT NULL, created_at TEXT NOT NULL
+        )""")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_free_reservations_user_day ON free_usage_reservations(user_id,day,kind)")
         c.execute("""CREATE TABLE IF NOT EXISTS kaya_billed_ids (
             site_id TEXT PRIMARY KEY, user_id INTEGER, credits REAL, model TEXT, created_at TEXT NOT NULL
         )""")
@@ -444,6 +472,11 @@ def init_db():
             refund_key TEXT PRIMARY KEY,
             user_id INTEGER NOT NULL,
             tenths INTEGER NOT NULL,
+            created_at TEXT NOT NULL
+        )""")
+        c.execute("""CREATE TABLE IF NOT EXISTS wallet_settlements (
+            settlement_key TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL,
             created_at TEXT NOT NULL
         )""")
         c.execute("CREATE INDEX IF NOT EXISTS idx_payment_status_created ON payment_requests(status, created_at)")
@@ -2082,29 +2115,40 @@ def kaya_claim_site_id(site_id, user_id, credits, model):
         return cur.rowcount == 1
 
 def kaya_actual_cost_toman(credits):
+    """Convert verified per-request KayaAI credits to Toman without float rounding."""
     rate = kaya_credit_toman_rate()
-    value = float(credits) * rate
-    if not math.isfinite(value) or value <= 0:
+    if rate is None:
+        return None
+    try:
+        from decimal import Decimal, InvalidOperation
+        value = Decimal(str(credits)) * Decimal(str(rate))
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+    if not value.is_finite() or value <= 0:
         return None
     return value
 
 async def resolve_kaya_charge(user_id, model, usage, started_at, response_id=None):
     """Final text billing uses authoritative per-request KayaAI credits only."""
     site = await kaya_site_credits(model, started_at, response_id, request_type="chat")
-    if site and kaya_claim_site_id(site[0], user_id, site[1], model):
+    if site:
         cost = kaya_actual_cost_toman(site[1])
-        if cost is not None:
-            return toman_to_wallet_tenths(apply_profit(cost)), "site", f"site_credits={site[1]} id={site[0]} actual_cost_toman={cost:.6f}"
+        if cost is None:
+            return None, "none", f"site_cost_unconvertible; {LAST_SITE_DEBUG}"
+        if not kaya_claim_site_id(site[0], user_id, site[1], model):
+            return None, "duplicate_site_id", f"site_id_already_claimed={site[0]}"
+        return toman_to_wallet_tenths(apply_profit(cost)), "site", f"site_credits={site[1]} id={site[0]} actual_cost_toman={cost:.6f}"
     inline_cost = None
     if isinstance(usage, dict):
         raw = usage.get("cost")
         if raw is None:
             raw = (usage.get("cost_details") or {}).get("upstream_inference_cost")
         try:
-            raw = float(raw)
-            if math.isfinite(raw) and raw > 0:
-                inline_cost = kaya_actual_cost_toman(raw)
-        except (TypeError, ValueError):
+            from decimal import Decimal, InvalidOperation
+            credits = Decimal(str(raw))
+            if credits.is_finite() and credits > 0:
+                inline_cost = kaya_actual_cost_toman(credits)
+        except (InvalidOperation, TypeError, ValueError):
             pass
     if inline_cost is not None:
         return toman_to_wallet_tenths(apply_profit(inline_cost)), "usage.cost", f"actual_cost_toman={inline_cost:.6f}; site_match_failed={LAST_SITE_DEBUG}"
@@ -2151,22 +2195,26 @@ async def resolve_kaya_image_charge(user_id, model, usage, before_total=None, st
     if started_at is None:
         started_at = datetime.now(timezone.utc) - timedelta(minutes=2)
     response_id = usage.get("_response_id") if isinstance(usage, dict) else None
-    site = await kaya_site_credits(model, started_at, response_id,
-                                   request_type="image")
-    if site and kaya_claim_site_id(site[0], user_id, site[1], model):
+    site = await kaya_site_credits(model, started_at, response_id, request_type="image")
+    if site:
         cost = kaya_actual_cost_toman(site[1])
-        if cost is not None:
-            return toman_to_wallet_tenths(apply_profit(cost)), "site", f"site_credits={site[1]} id={site[0]} actual_cost_toman={cost:.6f}"
+        if cost is None:
+            return None, "none", f"site_cost_unconvertible; {LAST_SITE_DEBUG}"
+        if not kaya_claim_site_id(site[0], user_id, site[1], model):
+            return None, "duplicate_site_id", f"site_id_already_claimed={site[0]}"
+        return toman_to_wallet_tenths(apply_profit(cost)), "site", f"site_credits={site[1]} id={site[0]} actual_cost_toman={cost:.6f}"
     inline_cost = None
     if isinstance(usage, dict):
         raw = usage.get("cost")
         if raw is None:
-            raw = (usage.get("cost_details") or {}).get("upstream_inference_cost")
+            details = usage.get("cost_details") or {}
+            raw = details.get("upstream_inference_cost") if isinstance(details, dict) else None
         try:
-            raw = float(raw)
-            if math.isfinite(raw) and raw > 0:
-                inline_cost = kaya_actual_cost_toman(raw)
-        except (TypeError, ValueError):
+            from decimal import Decimal, InvalidOperation
+            credits = Decimal(str(raw))
+            if credits.is_finite() and credits > 0:
+                inline_cost = kaya_actual_cost_toman(credits)
+        except (InvalidOperation, TypeError, ValueError):
             pass
     if inline_cost is not None:
         return toman_to_wallet_tenths(apply_profit(inline_cost)), "usage.cost", f"actual_cost_toman={inline_cost:.6f}"
@@ -2264,11 +2312,12 @@ def _paid_text_unlock_status(user_id):
     if user_id == ADMIN_ID:
         return True, 0, 0
     bal = int(wallet_balance(user_id)["balance_tenths"])
-    min_need = min(
-        kaya_charge_tenths(mid, 1, PAID_TEXT_MIN_OUTPUT_TOKENS)
-        for mid in KAYA_RATES_TOMAN_PER_M
-        if mid in KAYA_ALLOWED_MODEL_IDS
-    )
+    # Use only rates synchronized from KayaAI. If none are available, the
+    # request flow reaches its explicit no-rate guard and does not reserve funds.
+    live_models = [mid for mid in KAYA_ALLOWED_MODEL_IDS if kaya_model_rates(mid) is not None]
+    if not live_models:
+        return True, bal, 0
+    min_need = min(kaya_charge_tenths(mid, 1, PAID_TEXT_MIN_OUTPUT_TOKENS) for mid in live_models)
     return bal >= min_need, bal, min_need
 
 def _paid_image_unlock_status(user_id):
@@ -2844,18 +2893,24 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await q.answer((f"⏳ هنوز تأیید نشده: {err[:120]}" if lang != "en" else f"⏳ Not confirmed yet: {err[:120]}"), show_alert=True)
             return
         now_iso = datetime.now(timezone.utc).isoformat()
+        credited = False
         with db() as c:
             cur = c.execute(
-                "UPDATE payment_requests SET status='approved', reference=?, reviewed_at=? WHERE id=? AND status!='approved'",
-                (f"ZP:{ref_id}", now_iso, request_id),
+                "UPDATE payment_requests SET status='approved', reference=?, reviewed_at=? "
+                "WHERE id=? AND user_id=? AND status IN ('awaiting_payment','awaiting_reference','review')",
+                (f"ZP:{ref_id}", now_iso, request_id, user_id),
             )
             if cur.rowcount == 1:
+                credited = True
                 tenths = int(req["tokens"]) * 10
                 c.execute("INSERT OR IGNORE INTO wallets(user_id) VALUES(?)", (user_id,))
                 c.execute("UPDATE wallets SET balance_tenths=balance_tenths+?, purchased_tenths=purchased_tenths+? WHERE user_id=?",
                           (tenths, tenths, user_id))
                 c.execute("INSERT INTO wallet_transactions(user_id,delta_tenths,kind,description,created_at) VALUES(?,?,?,?,?)",
                           (user_id, tenths, "purchase", f"پرداخت خودکار #{request_id} (Ref:{ref_id})", now_iso))
+        if not credited:
+            await q.answer("وضعیت فاکتور هم‌زمان تغییر کرده؛ کیف پول دوباره شارژ نشد.", show_alert=True)
+            return
         grant_referral_on_first_approval(user_id)
         await q.edit_message_text(
             (f"پرداخت ✅ خودکار فاکتور #{request_id} تأیید شد و <b>{req['tokens']} توکن</b> به کیف پولت اضافه شد.\nکد پیگیری: <code>{html_escape(ref_id)}</code>"
@@ -3167,6 +3222,60 @@ def free_usage_add(user_id, kind):
         c.execute("INSERT INTO free_usage(user_id,day,kind,count) VALUES(?,?,?,1) "
                   "ON CONFLICT(user_id,day,kind) DO UPDATE SET count=count+1", (user_id, tehran_day(), kind))
 
+def free_usage_reserve(user_id, kind, lease_minutes=15):
+    """Atomically reserve one free request across bot/API processes."""
+    if user_id == ADMIN_ID:
+        return "admin"
+    day = tehran_day()
+    now = datetime.now(timezone.utc)
+    cutoff = (now - timedelta(minutes=lease_minutes)).isoformat()
+    reservation_id = secrets.token_urlsafe(24)
+    limit = FREE_TEXT_DAILY_LIMIT if kind == "text" else FREE_IMAGE_DAILY_LIMIT
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        c.execute("DELETE FROM free_usage_reservations WHERE created_at<?", (cutoff,))
+        row = c.execute(
+            "SELECT count FROM free_usage WHERE user_id=? AND day=? AND kind=?",
+            (user_id, day, kind)
+        ).fetchone()
+        used = int(row[0]) if row else 0
+        pending = c.execute(
+            "SELECT COUNT(*) FROM free_usage_reservations WHERE user_id=? AND day=? AND kind=?",
+            (user_id, day, kind)
+        ).fetchone()[0]
+        if used + int(pending) >= limit:
+            return None
+        c.execute(
+            "INSERT INTO free_usage_reservations(reservation_id,user_id,day,kind,created_at) VALUES(?,?,?,?,?)",
+            (reservation_id, user_id, day, kind, now.isoformat())
+        )
+    return reservation_id
+
+def free_usage_commit(reservation_id):
+    if not reservation_id or reservation_id == "admin":
+        return True
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        row = c.execute(
+            "SELECT user_id,day,kind FROM free_usage_reservations WHERE reservation_id=?",
+            (reservation_id,)
+        ).fetchone()
+        if not row:
+            return False
+        c.execute(
+            "INSERT INTO free_usage(user_id,day,kind,count) VALUES(?,?,?,1) "
+            "ON CONFLICT(user_id,day,kind) DO UPDATE SET count=count+1",
+            (row["user_id"], row["day"], row["kind"])
+        )
+        c.execute("DELETE FROM free_usage_reservations WHERE reservation_id=?", (reservation_id,))
+    return True
+
+def free_usage_release(reservation_id):
+    if not reservation_id or reservation_id == "admin":
+        return
+    with db() as c:
+        c.execute("DELETE FROM free_usage_reservations WHERE reservation_id=?", (reservation_id,))
+
 def free_daily_left(user_id, kind):
     if user_id == ADMIN_ID:
         return 10**9
@@ -3333,11 +3442,13 @@ def attach_referral(referred_user_id: int, referrer_user_id: int):
         )
 
 def grant_referral_on_first_approval(referred_user_id: int):
+    """Credit a referral reward atomically with its one-time rewarded flag."""
     if REFERRAL_BONUS_TOKENS <= 0:
         return None
+    now = datetime.now(timezone.utc).isoformat()
     with db() as c:
         row = c.execute(
-            "SELECT referrer_user_id, rewarded FROM referrals WHERE referred_user_id=?",
+            "SELECT referrer_user_id,rewarded FROM referrals WHERE referred_user_id=?",
             (referred_user_id,),
         ).fetchone()
         if not row or int(row["rewarded"]) == 1:
@@ -3349,7 +3460,16 @@ def grant_referral_on_first_approval(referred_user_id: int):
         )
         if cur.rowcount != 1:
             return None
-    wallet_add_tokens(referrer_id, REFERRAL_BONUS_TOKENS, f"پاداش معرفی کاربر {referred_user_id}")
+        tenths = int(REFERRAL_BONUS_TOKENS) * 10
+        c.execute("INSERT OR IGNORE INTO wallets(user_id) VALUES(?)", (referrer_id,))
+        c.execute(
+            "UPDATE wallets SET balance_tenths=balance_tenths+?,purchased_tenths=purchased_tenths+? WHERE user_id=?",
+            (tenths, tenths, referrer_id),
+        )
+        c.execute(
+            "INSERT INTO wallet_transactions(user_id,delta_tenths,kind,description,created_at) VALUES(?,?,?,?,?)",
+            (referrer_id, tenths, "purchase", f"پاداش معرفی کاربر {referred_user_id}", now),
+        )
     return referrer_id
 
 def wallet_history_lines(user_id, limit=5, lang="fa"):
@@ -3493,13 +3613,14 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         user_id, image_model, image_usage, started_at=image_started_at)
                 image_billed = False
                 if final_cost is None:
-                    wallet_refund(user_id, image_balance, "image", t(lang, "img_refund_nocost") if lang == "en" else "بازپرداخت تصویر؛ هزینه واقعی معتبر در پاسخ KayaAI موجود نبود", refund_key=f"img_nocost:{user_id}:{int(time.time())}:{image_model}")
+                    wallet_refund(user_id, image_balance, "image", t(lang, "img_refund_nocost") if lang == "en" else "بازپرداخت تصویر؛ هزینه واقعی معتبر در پاسخ KayaAI موجود نبود", refund_key=f"img_nocost:{user_id}:{image_started_at.isoformat()}:{image_model}")
                     image_reservation_open = False
                     final_cost = 0
                     await status_msg.edit_text(t(lang, "img_no_cost_info"))
                 else:
                     _, shortfall = wallet_settle(user_id, image_balance, final_cost, "image",
-                                  (t(lang, "img_settle_desc", model=image_model, src=img_src, tenths=final_cost, note=img_note) if lang == "en" else f"تسویه تصویر {image_model}; src={img_src}; wallet_tenths={final_cost}; {img_note}"))
+                                  (t(lang, "img_settle_desc", model=image_model, src=img_src, tenths=final_cost, note=img_note) if lang == "en" else f"تسویه تصویر {image_model}; src={img_src}; wallet_tenths={final_cost}; {img_note}"),
+                                  settlement_key=f"img_settle:{user_id}:{image_started_at.isoformat()}:{image_model}")
                     effective_sale = max(0, final_cost - shortfall)
                     vip_daily_add(user_id, effective_sale)
                     record_paid_ledger(user_id, "image", image_model, img_src, effective_sale, f"{img_note}; shortfall={shortfall}")
@@ -3524,7 +3645,7 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     await update.message.reply_text(t(lang, "cost_img_footer", cost=fmt_tokens(final_cost / 10), bal=fmt_tokens(bal / 10)))
             except Exception as e:
                 if image_reservation_open:
-                    wallet_refund(user_id, image_balance, "image", t(lang, "img_refund_err") if lang == "en" else "بازپرداخت تصویر ناموفق KayaAI", refund_key=f"img_err:{user_id}:{int(time.time())}:{image_model}")
+                    wallet_refund(user_id, image_balance, "image", t(lang, "img_refund_err") if lang == "en" else "بازپرداخت تصویر ناموفق KayaAI", refund_key=f"img_err:{user_id}:{image_started_at.isoformat()}:{image_model}")
                 record_usage(user_id, "kaya", image_model, "image", status="error", detail=str(e))
                 await status_msg.edit_text(t(lang, "img_err_refund", err=str(e)[:1400]))
             return
@@ -3646,11 +3767,12 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
             actual_tenths, bill_src, bill_note = await resolve_kaya_charge(
                 user_id, active_model, usage, req_started, usage.get("_response_id"))
             if actual_tenths is None:
-                wallet_refund(user_id, reserve_tenths, "text", "بازپرداخت متن؛ هزینه واقعی یا usage معتبر موجود نبود", refund_key=f"txt_nocost:{user_id}:{int(req_started.timestamp())}:{active_model}")
+                wallet_refund(user_id, reserve_tenths, "text", "بازپرداخت متن؛ هزینه واقعی یا usage معتبر موجود نبود", refund_key=f"txt_nocost:{user_id}:{req_started.isoformat()}:{active_model}")
                 paid_text_reserved = False
                 raise RuntimeError("اطلاعات هزینه این پاسخ دریافت نشد؛ هزینه‌ای کسر نشد و رزرو آزاد شد.")
             _, shortfall = wallet_settle(user_id, reserve_tenths, actual_tenths, "text",
-                          f"تسویه هزینه متن {active_model}; src={bill_src}; wallet_tenths={actual_tenths}; {bill_note}")
+                          f"تسویه هزینه متن {active_model}; src={bill_src}; wallet_tenths={actual_tenths}; {bill_note}",
+                          settlement_key=f"text_settle:{user_id}:{req_started.isoformat()}:{active_model}")
             effective_sale = max(0, actual_tenths - shortfall)
             vip_daily_add(user_id, effective_sale)
             record_paid_ledger(user_id, "text", active_model, bill_src, effective_sale, f"{bill_note}; shortfall={shortfall}")
@@ -3693,7 +3815,7 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
             free_usage_add(user_id, "text")
     except Exception as e:
         if paid_text_reserved:
-            wallet_refund(user_id, reserve_tenths, "text", "بازپرداخت پیام متنی ناموفق KayaAI", refund_key=f"txt_err:{user_id}:{int(req_started.timestamp())}:{active_model}")
+            wallet_refund(user_id, reserve_tenths, "text", "بازپرداخت پیام متنی ناموفق KayaAI", refund_key=f"txt_err:{user_id}:{req_started.isoformat()}:{active_model}")
         # Remove the failed user turn so it does not poison future context.
         if history and history[-1].get("role") == "user":
             history.pop()
@@ -4393,7 +4515,7 @@ async def sync_kaya_catalog(force=False):
     """Fetch every KayaAI catalog page (/models/page/N) and atomically upsert prices."""
     from urllib.parse import urljoin
     base_url = "https://kayaai.ir/models"
-    headers = {"User-Agent": "DrnAI/3.7.13 pricing-sync"}
+    headers = {"User-Agent": "DrnAI/3.8.0 pricing-sync"}
     timeout = httpx.Timeout(35.0, connect=15.0)
     pages = [base_url]
     seen_pages = set()
@@ -4642,7 +4764,6 @@ def main():
     app.add_handler(CommandHandler("admin", admin_panel))
     app.add_handler(CommandHandler("help_admin", help_admin_command))
     app.add_handler(CommandHandler("start", start))
-    app.add_handler(CommandHandler("app_pair", app_pair_command))
     app.add_handler(CommandHandler("reset", reset))
     app.add_handler(CommandHandler("jobs", jobs_command))
     app.add_handler(CommandHandler("terms", terms_command))
