@@ -2273,6 +2273,11 @@ async def kaya_image_generate(prompt: str, model: str):
     raise RuntimeError("پاسخ KayaAI دریافت شد اما آدرس یا داده تصویر در قالب شناخته‌شده نبود: " + json.dumps(data, ensure_ascii=False)[:900])
 
 
+async def cancel_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    context.user_data.pop("awaiting_support_ticket", None)
+    context.user_data.pop("awaiting_broadcast_message", None)
+    await update.effective_message.reply_text("عملیات لغو شد.")
+
 async def survey_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     lang = get_user_lang(update.effective_user.id, context)
     await update.effective_message.reply_text(
@@ -4889,7 +4894,7 @@ def main():
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("app_pair", app_pair_command))
     app.add_handler(CommandHandler("survey", survey_command))
-    app.add_handler(CommandHandler("cancel", lambda update, context: context.user_data.clear()))
+    app.add_handler(CommandHandler("cancel", cancel_command))
     app.add_handler(CommandHandler("broadcast", broadcast_command))
     app.add_handler(CommandHandler("tickets", tickets_command))
     app.add_handler(CommandHandler("ticket_reply", ticket_reply_command))
