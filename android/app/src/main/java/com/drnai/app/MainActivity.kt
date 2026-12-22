@@ -127,8 +127,16 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
 
     LaunchedEffect(token) {
         if (token != null) {
-            try { refresh(); status = "اتصال برقرار است." }
-            catch (e: Exception) { status = e.message ?: "ارتباط با Backend برقرار نشد." }
+            try {
+                refresh()
+                val history = api("/v1/history").optJSONArray("messages") ?: JSONArray()
+                lines.clear()
+                for (i in 0 until history.length()) {
+                    val item = history.optJSONObject(i) ?: continue
+                    lines.add(ChatLine(item.optString("role"), item.optString("content")))
+                }
+                status = "اتصال برقرار است."
+            } catch (e: Exception) { status = e.message ?: "ارتباط با Backend برقرار نشد." }
         }
     }
 
