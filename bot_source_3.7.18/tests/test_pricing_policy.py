@@ -95,8 +95,8 @@ class PricingPolicyTests(unittest.TestCase):
 
     def test_image_usage_id_is_not_claimed_when_fx_is_unavailable(self):
         async def run():
-            with patch.object(bot, "kaya_site_credits", new=AsyncMock(return_value=("image-site-1", 2.0))), \\
-                 patch.object(bot, "kaya_actual_cost_toman", return_value=None), \\
+            with patch.object(bot, "kaya_site_credits", new=AsyncMock(return_value=("image-site-1", 2.0))), \
+                 patch.object(bot, "kaya_actual_cost_toman", return_value=None), \
                  patch.object(bot, "kaya_claim_site_id") as claim:
                 result = await bot.resolve_kaya_image_charge(7, "vendor/image", {}, started_at=bot.datetime.now(bot.timezone.utc))
                 self.assertIsNone(result[0])
