@@ -183,6 +183,24 @@ async def pair(req: PairRequest, request: Request):
         raise HTTPException(400, "مهلت کد اتصال تمام شده است. در تلگرام /app_pair را دوباره بزنید.")
     return {"access_token": token, "token_type": "bearer", "user_id": uid}
 
+@app.post("/v1/auth/logout")
+async def logout(
+    uid: int = Depends(current_user),
+    authorization: Optional[str] = Header(default=None),
+):
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(401, "نشست نامعتبر است.")
+    token_hash = digest(authorization[7:].strip())
+    with bot.db() as c:
+        cur = c.execute(
+            "DELETE FROM app_sessions WHERE token_hash=? AND user_id=?",
+            (token_hash, uid)
+        )
+        if cur.rowcount != 1:
+            raise HTTPException(401, "نشست قبلاً باطل شده است.")
+    return {"ok": True}
+
+
 @app.get("/v1/me")
 async def me(uid: int = Depends(current_user)):
     lang = bot.get_user_lang(uid)
