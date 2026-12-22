@@ -50,6 +50,14 @@ with bot.db() as _conn:
     if "conversation_id" not in _columns:
         _conn.execute("ALTER TABLE app_chat_messages ADD COLUMN conversation_id TEXT NOT NULL DEFAULT 'default'")
     _conn.execute("CREATE INDEX IF NOT EXISTS idx_app_chat_conversation ON app_chat_messages(user_id, conversation_id, id)")
+    _conn.execute("""CREATE TABLE IF NOT EXISTS app_documents (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        filename TEXT NOT NULL,
+        extracted_text TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )""")
+    _conn.execute("CREATE INDEX IF NOT EXISTS idx_app_documents_user ON app_documents(user_id, id)")
 
 def utcnow():
     return datetime.now(timezone.utc)
@@ -63,6 +71,11 @@ class PairRequest(BaseModel):
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=12000)
     conversation_id: str = Field(default="default", min_length=1, max_length=40, pattern="^[A-Za-z0-9_-]+$")
+    document_id: Optional[int] = Field(default=None, gt=0)
+
+class DocumentUploadRequest(BaseModel):
+    filename: str = Field(min_length=1, max_length=160)
+    content_base64: str = Field(min_length=1, max_length=12000000)
 
 class ConversationCreateRequest(BaseModel):
     title: str = Field(default="گفت‌وگوی جدید", min_length=1, max_length=80)
@@ -301,6 +314,19 @@ async def chat(req: ChatRequest, uid: int = Depends(current_user)):
     conversation_id = req.conversation_id
     if not prompt:
         raise HTTPException(400, "پیام خالی است.")
+    if req.document_id is not None:
+        with bot.db() as c:
+            document = c.execute(
+                "SELECT filename,extracted_text FROM app_documents WHERE id=? AND user_id=?",
+                (req.document_id, uid),
+            ).fetchone()
+        if not document:
+            raise HTTPException(404, "فایل پیدا نشد یا متعلق به این حساب نیست.")
+        prompt = (
+            f"این سند را مبنای پاسخ قرار بده. فایل: {document['filename']}\\n"
+            f"<DOCUMENT>\\n{document['extracted_text']}\\n</DOCUMENT>\\n\\n"
+            f"درخواست: {prompt}"
+        )
     provider = bot.selected_provider(uid)
     model = bot.selected_model(uid, provider)
     lang = bot.get_user_lang(uid)
@@ -409,6 +435,43 @@ async def generate_image(req: ImageRequest, uid: int = Depends(current_user)):
         except Exception as exc:
             bot.record_usage(uid, "horde", model or "auto-top-7", "image", status="error", detail=f"Android app: {exc}")
             raise HTTPException(502, str(exc)[:1000])
+
+@app.post("/v1/documents")
+async def upload_document(req: DocumentUploadRequest, uid: int = Depends(current_user)):
+    import base64
+    import binascii
+    filename = req.filename.strip()
+    allowed = (".txt", ".md", ".csv", ".json", ".log", ".pdf")
+    if not filename.lower().endswith(allowed):
+        raise HTTPException(400, "قالب فایل پشتیبانی نمی‌شود.")
+    try:
+        raw = base64.b64decode(req.content_base64, validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(400, "محتوای فایل معتبر نیست.")
+    if not raw or len(raw) > 8 * 1024 * 1024:
+        raise HTTPException(413, "حجم فایل باید حداکثر ۸ مگابایت باشد.")
+    try:
+        extracted = bot.extract_document_text(filename, raw).strip()
+    except Exception as exc:
+        raise HTTPException(422, f"استخراج متن ناموفق بود: {str(exc)[:500]}")
+    if not extracted:
+        raise HTTPException(422, "متن قابل استخراجی در فایل پیدا نشد.")
+    now = utcnow().isoformat()
+    with bot.db() as c:
+        cur = c.execute(
+            "INSERT INTO app_documents(user_id,filename,extracted_text,created_at) VALUES(?,?,?,?)",
+            (uid, filename[:160], extracted[:30000], now),
+        )
+        document_id = int(cur.lastrowid)
+    return {"ok": True, "document_id": document_id, "filename": filename, "characters": min(len(extracted), 30000)}
+
+@app.delete("/v1/documents/{document_id}")
+async def delete_document(document_id: int, uid: int = Depends(current_user)):
+    with bot.db() as c:
+        cur = c.execute("DELETE FROM app_documents WHERE id=? AND user_id=?", (document_id, uid))
+    if cur.rowcount != 1:
+        raise HTTPException(404, "فایل پیدا نشد.")
+    return {"ok": True}
 
 @app.get("/v1/conversations")
 async def conversations(uid: int = Depends(current_user)):
