@@ -3509,9 +3509,10 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     t(lang, "insufficient_bal"),
                     reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(t(lang, "wallet_buy_btn"), callback_data="wallet")]]))
                 return
-            status_msg = await update.message.reply_text(t(lang, "img_wait_paid"))
             image_reservation_open = True
+            status_msg = None
             try:
+                status_msg = await update.message.reply_text(t(lang, "img_wait_paid"))
                 async with KAYA_PAID_LOCK:
                     image_started_at = datetime.now(timezone.utc)
                     image_data, image_usage = await kaya_image_generate(prompt, image_model)
@@ -3519,7 +3520,7 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         user_id, image_model, image_usage, started_at=image_started_at)
                 image_billed = False
                 if final_cost is None:
-                    wallet_refund(user_id, image_balance, "image", t(lang, "img_refund_nocost") if lang == "en" else "بازپرداخت تصویر؛ هزینه واقعی معتبر در پاسخ KayaAI موجود نبود", refund_key=f"img_nocost:{user_id}:{int(time.time())}:{image_model}")
+                    wallet_refund(user_id, image_balance, "image", t(lang, "img_refund_nocost") if lang == "en" else "بازپرداخت تصویر؛ هزینه واقعی معتبر در پاسخ KayaAI موجود نبود", refund_key=f"img_nocost:{user_id}:{time.time_ns()}:{image_model}")
                     image_reservation_open = False
                     final_cost = 0
                     await status_msg.edit_text(t(lang, "img_no_cost_info"))
@@ -3550,9 +3551,15 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     await update.message.reply_text(t(lang, "cost_img_footer", cost=fmt_tokens(final_cost / 10), bal=fmt_tokens(bal / 10)))
             except Exception as e:
                 if image_reservation_open:
-                    wallet_refund(user_id, image_balance, "image", t(lang, "img_refund_err") if lang == "en" else "بازپرداخت تصویر ناموفق KayaAI", refund_key=f"img_err:{user_id}:{int(time.time())}:{image_model}")
+                    wallet_refund(user_id, image_balance, "image", t(lang, "img_refund_err") if lang == "en" else "بازپرداخت تصویر ناموفق KayaAI", refund_key=f"img_err:{user_id}:{time.time_ns()}:{image_model}")
                 record_usage(user_id, "kaya", image_model, "image", status="error", detail=str(e))
-                await status_msg.edit_text(t(lang, "img_err_refund", err=str(e)[:1400]))
+                try:
+                    if status_msg is not None:
+                        await status_msg.edit_text(t(lang, "img_err_refund", err=str(e)[:1400]))
+                    else:
+                        await update.message.reply_text(t(lang, "img_err_refund", err=str(e)[:1400]))
+                except Exception:
+                    logging.exception("Could not report paid image failure")
             return
         left = free_cooldown_left(context, user_id, "image")
         if left:
@@ -3669,7 +3676,7 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except Exception as preflight_error:
         if paid_text_reserved:
             wallet_refund(user_id, reserve_tenths, "text", "بازپرداخت خطای آماده‌سازی درخواست پولی",
-                          refund_key=f"txt_preflight:{user_id}:{int(req_started.timestamp())}:{active_model}")
+                          refund_key=f"txt_preflight:{user_id}:{int(req_started.timestamp() * 1000000)}:{active_model}")
             paid_text_reserved = False
         if paid_lock_held:
             KAYA_PAID_LOCK.release()
@@ -3693,7 +3700,7 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
             actual_tenths, bill_src, bill_note = await resolve_kaya_charge(
                 user_id, active_model, usage, req_started, usage.get("_response_id"))
             if actual_tenths is None:
-                wallet_refund(user_id, reserve_tenths, "text", "بازپرداخت متن؛ هزینه واقعی یا usage معتبر موجود نبود", refund_key=f"txt_nocost:{user_id}:{int(req_started.timestamp())}:{active_model}")
+                wallet_refund(user_id, reserve_tenths, "text", "بازپرداخت متن؛ هزینه واقعی یا usage معتبر موجود نبود", refund_key=f"txt_nocost:{user_id}:{int(req_started.timestamp() * 1000000)}:{active_model}")
                 paid_text_reserved = False
                 raise RuntimeError("اطلاعات هزینه این پاسخ دریافت نشد؛ هزینه‌ای کسر نشد و رزرو آزاد شد.")
             _, shortfall = wallet_settle(user_id, reserve_tenths, actual_tenths, "text",
@@ -3740,7 +3747,7 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
             free_usage_add(user_id, "text")
     except Exception as e:
         if paid_text_reserved:
-            wallet_refund(user_id, reserve_tenths, "text", "بازپرداخت پیام متنی ناموفق KayaAI", refund_key=f"txt_err:{user_id}:{int(req_started.timestamp())}:{active_model}")
+            wallet_refund(user_id, reserve_tenths, "text", "بازپرداخت پیام متنی ناموفق KayaAI", refund_key=f"txt_err:{user_id}:{int(req_started.timestamp() * 1000000)}:{active_model}")
         # Remove the failed user turn so it does not poison future context.
         if history and history[-1].get("role") == "user":
             history.pop()
