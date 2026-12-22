@@ -1,7 +1,11 @@
 import importlib.util
+import os
 import tempfile
 import unittest
 from pathlib import Path
+
+# The production module validates the configured administrator at import time.
+os.environ.setdefault("ADMIN_ID", "999999999")
 
 
 ROOT = Path(__file__).resolve().parents[1]
