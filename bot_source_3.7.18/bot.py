@@ -128,16 +128,25 @@ PROFIT_PERCENT = float(os.getenv("PROFIT_PERCENT", "25"))
 PROFIT_MODE = os.getenv("PROFIT_MODE", "margin").strip().lower()
 KAYA_TOMAN_PER_CREDIT = float(os.getenv("KAYA_TOMAN_PER_CREDIT", "472.46"))
 
-def kaya_credit_toman_rate():
-    """Return latest verified KayaAI credit conversion from DB; env value is bootstrap only."""
+def kaya_credit_toman_rate(max_age_hours=24):
+    """Return only a recently synchronized live KayaAI credit conversion; never estimate."""
     try:
         with db() as c:
-            row = c.execute("SELECT toman_per_credit FROM kaya_credit_fx WHERE id=1 AND status='ok'").fetchone()
-        if row and math.isfinite(float(row[0])) and 100.0 <= float(row[0]) <= 2000.0:
-            return float(row[0])
+            row = c.execute(
+                "SELECT toman_per_credit,synced_at FROM kaya_credit_fx WHERE id=1 AND status='ok'"
+            ).fetchone()
+        if not row:
+            return None
+        rate = float(row["toman_per_credit"])
+        stamp = datetime.fromisoformat(str(row["synced_at"]))
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        age = (datetime.now(timezone.utc) - stamp.astimezone(timezone.utc)).total_seconds()
+        if not math.isfinite(rate) or not 100.0 <= rate <= 2000.0 or age < 0 or age > max_age_hours * 3600:
+            return None
+        return rate
     except Exception:
-        pass
-    return KAYA_TOMAN_PER_CREDIT
+        return None
 
 def apply_profit(provider_toman: float) -> float:
     p = max(0.0, min(90.0, PROFIT_PERCENT)) / 100.0
@@ -215,9 +224,10 @@ def kaya_cost_to_wallet_tenths(usage):
     if not math.isfinite(cost) or cost <= 0:
         return None
 
-    if not math.isfinite(KAYA_TOMAN_PER_CREDIT) or KAYA_TOMAN_PER_CREDIT <= 0:
-        raise RuntimeError("نرخ تبدیل اعتبار KayaAI معتبر نیست.")
-    return toman_to_wallet_tenths(apply_profit(cost * kaya_credit_toman_rate()))
+    fx_rate = kaya_credit_toman_rate()
+    if fx_rate is None:
+        return None
+    return toman_to_wallet_tenths(apply_profit(cost * fx_rate))
 
 
 def wallet_settle(user_id, reserved_tenths, final_tenths, kind, description, settlement_key=None):
@@ -2097,7 +2107,12 @@ def kaya_claim_site_id(site_id, user_id, credits, model):
 
 def kaya_actual_cost_toman(credits):
     rate = kaya_credit_toman_rate()
-    value = float(credits) * rate
+    if rate is None:
+        return None
+    try:
+        value = float(credits) * rate
+    except (TypeError, ValueError):
+        return None
     if not math.isfinite(value) or value <= 0:
         return None
     return value
@@ -2858,18 +2873,24 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await q.answer((f"⏳ هنوز تأیید نشده: {err[:120]}" if lang != "en" else f"⏳ Not confirmed yet: {err[:120]}"), show_alert=True)
             return
         now_iso = datetime.now(timezone.utc).isoformat()
+        credited = False
         with db() as c:
             cur = c.execute(
-                "UPDATE payment_requests SET status='approved', reference=?, reviewed_at=? WHERE id=? AND status!='approved'",
-                (f"ZP:{ref_id}", now_iso, request_id),
+                "UPDATE payment_requests SET status='approved', reference=?, reviewed_at=? "
+                "WHERE id=? AND user_id=? AND status IN ('awaiting_payment','awaiting_reference','review')",
+                (f"ZP:{ref_id}", now_iso, request_id, user_id),
             )
             if cur.rowcount == 1:
+                credited = True
                 tenths = int(req["tokens"]) * 10
                 c.execute("INSERT OR IGNORE INTO wallets(user_id) VALUES(?)", (user_id,))
                 c.execute("UPDATE wallets SET balance_tenths=balance_tenths+?, purchased_tenths=purchased_tenths+? WHERE user_id=?",
                           (tenths, tenths, user_id))
                 c.execute("INSERT INTO wallet_transactions(user_id,delta_tenths,kind,description,created_at) VALUES(?,?,?,?,?)",
                           (user_id, tenths, "purchase", f"پرداخت خودکار #{request_id} (Ref:{ref_id})", now_iso))
+        if not credited:
+            await q.answer("وضعیت فاکتور هم‌زمان تغییر کرده؛ کیف پول دوباره شارژ نشد.", show_alert=True)
+            return
         grant_referral_on_first_approval(user_id)
         await q.edit_message_text(
             (f"پرداخت ✅ خودکار فاکتور #{request_id} تأیید شد و <b>{req['tokens']} توکن</b> به کیف پولت اضافه شد.\nکد پیگیری: <code>{html_escape(ref_id)}</code>"
