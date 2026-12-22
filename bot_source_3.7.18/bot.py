@@ -2138,7 +2138,9 @@ async def resolve_kaya_charge(user_id, model, usage, started_at, response_id=Non
         except (TypeError, ValueError):
             pass
     if inline_cost is not None:
-        return toman_to_wallet_tenths(apply_profit(inline_cost)), "usage.cost", f"actual_cost_toman={inline_cost:.6f}; site_match_failed={LAST_SITE_DEBUG}", None
+        inline_ref = (f"inline:{response_id}", raw, model) if response_id and raw is not None else None
+        return (toman_to_wallet_tenths(apply_profit(inline_cost)), "usage.cost",
+                f"actual_cost_toman={inline_cost:.6f}; site_match_failed={LAST_SITE_DEBUG}", inline_ref)
     return None, "none", f"no_authoritative_cost; {LAST_SITE_DEBUG}", None
 
 
@@ -2203,7 +2205,9 @@ async def resolve_kaya_image_charge(user_id, model, usage, before_total=None, st
         except (TypeError, ValueError):
             pass
     if inline_cost is not None:
-        return toman_to_wallet_tenths(apply_profit(inline_cost)), "usage.cost", f"actual_cost_toman={inline_cost:.6f}", None
+        inline_ref = (f"inline:{response_id}", raw, model) if response_id and raw is not None else None
+        return (toman_to_wallet_tenths(apply_profit(inline_cost)), "usage.cost",
+                f"actual_cost_toman={inline_cost:.6f}", inline_ref)
     return None, "none", f"no_authoritative_image_cost; {LAST_SITE_DEBUG}", None
 
 def _usage_with_id(data):
