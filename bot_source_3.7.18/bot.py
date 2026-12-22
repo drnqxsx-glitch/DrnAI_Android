@@ -5224,10 +5224,18 @@ async def health_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if uid != ADMIN_ID:
         await update.effective_message.reply_text(t(lang, "admin_denied"))
         return
+    since = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
     with db() as c:
         pending_rev = c.execute("SELECT COUNT(*) FROM payment_requests WHERE status='review'").fetchone()[0]
         awaiting_pay = c.execute("SELECT COUNT(*) FROM payment_requests WHERE status='awaiting_payment'").fetchone()[0]
         neg_wallets = c.execute("SELECT COUNT(*) FROM wallets WHERE balance_tenths < 0").fetchone()[0]
+        provider_rows = c.execute(
+            "SELECT provider, COUNT(*) AS total, "
+            "SUM(CASE WHEN status='ok' THEN 1 ELSE 0 END) AS ok, "
+            "SUM(CASE WHEN status='error' THEN 1 ELSE 0 END) AS errors, "
+            "MAX(ts) AS last_seen FROM usage WHERE ts>=? GROUP BY provider ORDER BY total DESC",
+            (since,),
+        ).fetchall()
     gw_state = "ON" if AUTO_GATEWAY_ENABLED else "OFF"
     sb_state = "SANDBOX" if ZARINPAL_SANDBOX else "LIVE"
     txt = (
@@ -5236,8 +5244,19 @@ async def health_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"• Gateway: <b>{gw_state}</b> ({AUTO_GATEWAY_PROVIDER} / {sb_state})\n"
         f"• Payments: review={pending_rev}, awaiting={awaiting_pay}\n"
         f"• Negative wallets: <b>{neg_wallets}</b>\n"
-        f"• Backups: age={int(newest_backup_age() or 0)}s"
-    )
+        f"• Backups: age={int(newest_backup_age() or 0)}s",
+        "• Provider health (last 24h):"
+    ]
+    if provider_rows:
+        for row in provider_rows:
+            total = int(row["total"] or 0)
+            ok = int(row["ok"] or 0)
+            errors = int(row["errors"] or 0)
+            rate = (ok / total * 100) if total else 0
+            txt += f"\\n  - {html_escape(row['provider'])}: {ok}/{total} OK ({rate:.0f}%), errors={errors}, last={html_escape(row['last_seen'] or '—')}"
+    else:
+        txt += "\\n  - No provider usage recorded in the last 24 hours."
+    await update.effective_message.reply_text(txt, parse_mode="HTML")
     await update.effective_message.reply_text(txt, parse_mode="HTML")
 
 def main():
