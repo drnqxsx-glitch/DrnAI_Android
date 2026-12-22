@@ -38,6 +38,13 @@ class PairRequest(BaseModel):
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=12000)
 
+class ModelSelectionRequest(BaseModel):
+    provider: str = Field(min_length=1, max_length=40)
+    model: str = Field(min_length=1, max_length=200)
+
+class ImageRequest(BaseModel):
+    prompt: str = Field(min_length=1, max_length=4000)
+
 async def current_user(authorization: Optional[str] = Header(default=None)) -> int:
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(401, "ابتدا اپلیکیشن را با ربات تلگرام متصل کنید.")
@@ -216,8 +223,24 @@ async def models(uid: int = Depends(current_user)):
         "model_id": model,
         "model_label": bot.short_model_name(model),
         "tier": "paid" if provider == "kaya" else "free",
-        "note": "در این مرحله انتخاب مدل از تنظیمات فعلی ربات تلگرام خوانده می‌شود."
+        "selectable": provider != "kaya",
+        "note": "برای جلوگیری از تداخل تسویه، مدل پولی فعلاً از تلگرام انتخاب می‌شود." if provider == "kaya" else "",
     }
+
+@app.post("/v1/models")
+async def select_model(req: ModelSelectionRequest, uid: int = Depends(current_user)):
+    allowed = {"inferway", "apillmfree", "kitani"}
+    if req.provider not in allowed:
+        raise HTTPException(400, "این سرویس از انتخاب مدل در اپلیکیشن پشتیبانی نمی‌کند.")
+    try:
+        available = await bot.fetch_provider_models(req.provider)
+    except Exception as exc:
+        raise HTTPException(502, f"دریافت فهرست مدل‌ها ناموفق بود: {str(exc)[:300]}")
+    if req.model not in {str(item[0]) for item in available}:
+        raise HTTPException(400, "مدل انتخاب‌شده در فهرست فعلی این سرویس وجود ندارد.")
+    bot.set_provider(uid, req.provider)
+    bot.set_model(uid, req.provider, req.model)
+    return {"ok": True, "provider": req.provider, "model_id": req.model, "model_label": bot.short_model_name(req.model)}
 
 _chat_locks = {}
 _last_request = {}
@@ -287,6 +310,40 @@ async def chat(req: ChatRequest, uid: int = Depends(current_user)):
         except Exception as exc:
             bot.record_usage(uid, provider, model, "text", status="error", detail=f"Android app: {exc}")
             raise HTTPException(502, str(exc)[:1200])
+
+_image_locks = {}
+_image_last_request = {}
+
+@app.post("/v1/images")
+async def generate_image(req: ImageRequest, uid: int = Depends(current_user)):
+    prompt = req.prompt.strip()
+    if not prompt:
+        raise HTTPException(400, "توضیح تصویر خالی است.")
+    if bot.selected_image_provider(uid) == "kaya":
+        raise HTTPException(409, "تولید تصویر پولی در اپلیکیشن تا زمان یکپارچه‌شدن قفل و تسویهٔ کیف پول فعال نیست؛ از ربات تلگرام استفاده کنید.")
+    if bot.free_daily_left(uid, "image") <= 0 and uid != bot.ADMIN_ID:
+        raise HTTPException(429, "سهمیهٔ رایگان تصویر امروز تمام شده است.")
+    lock = _image_locks.setdefault(uid, asyncio.Lock())
+    async with lock:
+        now = asyncio.get_running_loop().time()
+        if now - _image_last_request.get(uid, 0) < max(15, int(bot.FREE_IMAGE_COOLDOWN)):
+            raise HTTPException(429, "برای تولید تصویر بعدی هنوز باید کمی صبر کنید.")
+        _image_last_request[uid] = now
+        model = bot.selected_image_model(uid)
+        try:
+            image_url, job_id = await bot.image_generate(prompt, model, user_id=uid, chat_id=uid)
+            bot.record_usage(uid, "horde", model or "auto-top-7", "image", status="ok", detail=f"Android app job={job_id}")
+            bot.free_usage_add(uid, "image")
+            bot.finish_horde_job(job_id, "ok", f"Android app job={job_id}")
+            return {"ok": True, "image_url": image_url, "job_id": job_id, "model": model or "auto-top-7"}
+        except bot.HordePendingError as exc:
+            bot.save_horde_job(exc.job_id, uid, uid, model, prompt)
+            bot.record_usage(uid, "horde", model or "auto-top-7", "image", status="pending", detail=f"Android app job={exc.job_id}")
+            bot.free_usage_add(uid, "image")
+            return {"ok": True, "pending": True, "job_id": exc.job_id, "message": str(exc)}
+        except Exception as exc:
+            bot.record_usage(uid, "horde", model or "auto-top-7", "image", status="error", detail=f"Android app: {exc}")
+            raise HTTPException(502, str(exc)[:1000])
 
 @app.get("/v1/history")
 async def history(uid: int = Depends(current_user)):
