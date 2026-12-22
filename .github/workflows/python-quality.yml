@@ -1,5 +1,5 @@
 # Also validates the Android local API and the synchronized Telegram bot core.
-name: Drn AI quality checks
+name: Drn AI quality checks # wallet settlement idempotency included
 
 on:
   push:
