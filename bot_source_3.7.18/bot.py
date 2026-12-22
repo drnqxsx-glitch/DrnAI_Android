@@ -198,29 +198,24 @@ def usage_token_counts(usage):
     return inp, out
 
 def kaya_cost_to_wallet_tenths(usage):
-    """Convert KayaAI's actual API credit cost to wallet tenths (0.1 Toman)."""
+    """Convert authoritative KayaAI credit usage using verified live FX only."""
     if not isinstance(usage, dict):
         return None
-
     cost = usage.get("cost")
     if cost is None:
         details = usage.get("cost_details") or {}
         if isinstance(details, dict):
             cost = details.get("upstream_inference_cost")
-
     try:
         cost = float(cost)
     except (TypeError, ValueError):
         return None
-
-    # Missing, zero, negative, NaN or infinite cost must never be billed.
-    import math
     if not math.isfinite(cost) or cost <= 0:
         return None
-
-    if not math.isfinite(KAYA_TOMAN_PER_CREDIT) or KAYA_TOMAN_PER_CREDIT <= 0:
-        raise RuntimeError("نرخ تبدیل اعتبار KayaAI معتبر نیست.")
-    return toman_to_wallet_tenths(apply_profit(cost * kaya_credit_toman_rate()))
+    cost_toman = kaya_actual_cost_toman(cost)
+    if cost_toman is None:
+        return None
+    return toman_to_wallet_tenths(apply_profit(cost_toman))
 
 
 def wallet_settle(user_id, reserved_tenths, final_tenths, kind, description):
@@ -2274,10 +2269,16 @@ def _paid_text_unlock_status(user_id):
     if user_id == ADMIN_ID:
         return True, 0, 0
     bal = int(wallet_balance(user_id)["balance_tenths"])
+    live_models = [
+        mid for mid in KAYA_ALLOWED_MODEL_IDS
+        if kaya_model_rates(mid) is not None
+    ]
+    if not live_models:
+        # Keep paid access closed until a complete, verified price snapshot exists.
+        return False, bal, 1
     min_need = min(
         kaya_charge_tenths(mid, 1, PAID_TEXT_MIN_OUTPUT_TOKENS)
-        for mid in KAYA_RATES_TOMAN_PER_M
-        if mid in KAYA_ALLOWED_MODEL_IDS
+        for mid in live_models
     )
     return bal >= min_need, bal, min_need
 
