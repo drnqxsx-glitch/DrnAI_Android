@@ -103,6 +103,22 @@ class ApiSecurityTests(unittest.TestCase):
                 "SELECT 1 FROM app_sessions WHERE token_hash=?", (token_hash,)
             ).fetchone())
 
+    def test_logout_revokes_the_server_session(self):
+        token = "logout-session-token-" + ("y" * 40)
+        token_hash = hashlib.sha256(token.encode()).hexdigest()
+        now = datetime.now(timezone.utc).isoformat()
+        with bot.db() as conn:
+            conn.execute(
+                "INSERT INTO app_sessions(token_hash,user_id,created_at,last_used_at) VALUES(?,?,?,?)",
+                (token_hash, 101, now, now),
+            )
+        uid = asyncio.run(api.current_user("Bearer " + token))
+        result = asyncio.run(api.logout(uid, "Bearer " + token))
+        self.assertTrue(result["ok"])
+        with self.assertRaises(HTTPException) as ctx:
+            asyncio.run(api.current_user("Bearer " + token))
+        self.assertEqual(ctx.exception.status_code, 401)
+
 
 if __name__ == "__main__":
     unittest.main()
