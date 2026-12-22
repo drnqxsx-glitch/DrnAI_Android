@@ -1,5 +1,5 @@
 Drn AI — 4.2.0 development status
-Current Telegram core baseline: 3.7.18
+Current Telegram core baseline: 3.7.18 (4.2.0 development features are being integrated)
 Development branch: development/4.2.0
 Draft pull request: #1 (not merged; not a production release)
 
@@ -8,7 +8,10 @@ Implemented in the first stabilization tranche:
 - Refund-safe paid text/image preflight and reservation handling.
 - Android local API session idle expiry, session revocation, pairing throttle, and serialized per-user request/quota checks.
 - Current Telegram bot core synchronized into backend/bot.py.
-- Automated Python 3.11/3.13 CI, backend import checks, and wallet integrity tests.
+- Automated Python 3.11/3.13 CI, backend import checks, wallet integrity tests, and Android debug APK build.
+- Android app: chat, free model catalog/selection, free AI Horde image generation, wallet invoice creation and server-side verification, support tickets, chat history and session revocation.
+- Telegram bot: user feedback survey, admin broadcast campaigns with preview/confirmation, persistent support tickets and admin replies; admin analytics include feedback and open-ticket counts.
+- Android API: free text-model selection, image generation, invoice verification, ticket creation/listing, admin-only ticket triage.
 - Removed tracked local virtual environment, runtime log and redundant source backup files from the development branch.
 
 Still required before calling this 4.2.0:
@@ -16,7 +19,9 @@ Still required before calling this 4.2.0:
 - Provider/network resilience and callback regression tests.
 - End-to-end Android auth, invoice, API and session tests.
 - Android build, app/API version alignment and release signing.
-- Remaining UX, memory/history, file/vision, web search, admin analytics, subscription and support features.
+- Complete document/PDF and image-vision workflows, richer conversation memory and prebuilt assistants.
+- VIP subscription lifecycle and safe cross-process wallet settlement before enabling paid app models/images.
+- End-to-end payment sandbox, concurrency, migration and provider outage tests; production signing and staged rollout.
 - Tested Termux update/rollback installer and final release artifacts.
 
 No compiled production APK, signing key, .env, production database or API credentials are included.
