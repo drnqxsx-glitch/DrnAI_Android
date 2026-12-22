@@ -529,10 +529,13 @@ def init_db():
         c.execute("CREATE INDEX IF NOT EXISTS idx_app_chat_user_id ON app_chat_messages(user_id, id)")
         c.execute("""CREATE TABLE IF NOT EXISTS telegram_chat_history (
             id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,
-            provider TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL,
-            created_at TEXT NOT NULL
+            provider TEXT NOT NULL, conversation_id TEXT NOT NULL DEFAULT 'default',
+            role TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL
         )""")
-        c.execute("CREATE INDEX IF NOT EXISTS idx_telegram_history_user_provider ON telegram_chat_history(user_id, provider, id)")
+        history_columns = {row[1] for row in c.execute("PRAGMA table_info(telegram_chat_history)").fetchall()}
+        if "conversation_id" not in history_columns:
+            c.execute("ALTER TABLE telegram_chat_history ADD COLUMN conversation_id TEXT NOT NULL DEFAULT 'default'")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_telegram_history_user_provider ON telegram_chat_history(user_id, provider, conversation_id, id)")
         c.execute("""CREATE TABLE IF NOT EXISTS support_tickets (
             id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,
             subject TEXT NOT NULL, message TEXT NOT NULL,
@@ -2299,6 +2302,52 @@ async def kaya_image_generate(prompt: str, model: str):
     raise RuntimeError("پاسخ KayaAI دریافت شد اما آدرس یا داده تصویر در قالب شناخته‌شده نبود: " + json.dumps(data, ensure_ascii=False)[:900])
 
 
+async def newchat_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    uid = update.effective_user.id
+    provider = selected_provider(uid)
+    conversation_id = secrets.token_hex(4)
+    context.user_data.setdefault("active_conversations", {})[provider] = conversation_id
+    context.user_data.setdefault("history", {})[provider] = []
+    await update.effective_message.reply_text(f"گفت‌وگوی جدید ساخته شد. شناسه: {conversation_id}")
+
+async def chats_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    uid = update.effective_user.id
+    provider = selected_provider(uid)
+    active = context.user_data.setdefault("active_conversations", {}).get(provider, "default")
+    with db() as c:
+        rows = c.execute(
+            "SELECT conversation_id, MAX(id) AS last_id FROM telegram_chat_history WHERE user_id=? AND provider=? GROUP BY conversation_id ORDER BY last_id DESC LIMIT 15",
+            (uid, provider),
+        ).fetchall()
+    if not rows:
+        await update.effective_message.reply_text("هنوز گفت‌وگوی ذخیره‌شده‌ای وجود ندارد. /newchat را بزن.")
+        return
+    lines = ["گفت‌وگوهای ذخیره‌شده:"]
+    for row in rows:
+        cid = row["conversation_id"]
+        lines.append(("• " if cid != active else "• ✓ ") + cid)
+    lines.append("برای جابه‌جایی: /switchchat شناسه")
+    await update.effective_message.reply_text("\\n".join(lines))
+
+async def switchchat_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not context.args:
+        await update.effective_message.reply_text("قالب: /switchchat شناسه")
+        return
+    uid = update.effective_user.id
+    provider = selected_provider(uid)
+    conversation_id = context.args[0].strip()[:40]
+    with db() as c:
+        row = c.execute(
+            "SELECT 1 FROM telegram_chat_history WHERE user_id=? AND provider=? AND conversation_id=? LIMIT 1",
+            (uid, provider, conversation_id),
+        ).fetchone()
+    if not row:
+        await update.effective_message.reply_text("این گفت‌وگو پیدا نشد یا متعلق به حساب تو نیست.")
+        return
+    context.user_data.setdefault("active_conversations", {})[provider] = conversation_id
+    context.user_data.setdefault("history", {})[provider] = load_chat_history(uid, provider, conversation_id)
+    await update.effective_message.reply_text(f"گفت‌وگوی فعال تغییر کرد: {conversation_id}")
+
 async def cancel_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data.pop("awaiting_support_ticket", None)
     context.user_data.pop("awaiting_broadcast_message", None)
@@ -3286,23 +3335,23 @@ def with_system_prompt(history, lang="fa", assistant_mode="general"):
         prompt += "\n\nACTIVE ASSISTANT MODE: " + presets[assistant_mode]
     return [{"role": "system", "content": prompt}] + list(history)
 
-def load_chat_history(user_id: int, provider: str, limit: int = 12):
+def load_chat_history(user_id: int, provider: str, conversation_id: str = "default", limit: int = 12):
     with db() as c:
         rows = c.execute(
-            "SELECT role,content FROM telegram_chat_history WHERE user_id=? AND provider=? ORDER BY id DESC LIMIT ?",
-            (int(user_id), str(provider), max(1, min(30, int(limit)))),
+            "SELECT role,content FROM telegram_chat_history WHERE user_id=? AND provider=? AND conversation_id=? ORDER BY id DESC LIMIT ?",
+            (int(user_id), str(provider), str(conversation_id), max(1, min(30, int(limit)))),
         ).fetchall()
     return [{"role": row["role"], "content": row["content"]} for row in reversed(rows)]
 
-def save_chat_history(user_id: int, provider: str, history):
+def save_chat_history(user_id: int, provider: str, history, conversation_id: str = "default"):
     clean = [m for m in history if m.get("role") in ("user", "assistant") and isinstance(m.get("content"), str)]
     clean = clean[-12:]
     now = datetime.now(timezone.utc).isoformat()
     with db() as c:
-        c.execute("DELETE FROM telegram_chat_history WHERE user_id=? AND provider=?", (int(user_id), str(provider)))
+        c.execute("DELETE FROM telegram_chat_history WHERE user_id=? AND provider=? AND conversation_id=?", (int(user_id), str(provider), str(conversation_id)))
         c.executemany(
-            "INSERT INTO telegram_chat_history(user_id,provider,role,content,created_at) VALUES(?,?,?,?,?)",
-            [(int(user_id), str(provider), m["role"], m["content"][:24000], now) for m in clean],
+            "INSERT INTO telegram_chat_history(user_id,provider,conversation_id,role,content,created_at) VALUES(?,?,?,?,?,?)",
+            [(int(user_id), str(provider), str(conversation_id), m["role"], m["content"][:24000], now) for m in clean],
         )
 
 def trim_history(history, max_chars=24000, max_msgs=12):
@@ -3714,7 +3763,8 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
         encoded = base64.b64encode(raw).decode("ascii")
         mime = "image/jpeg"
         prompt = (message.caption or "").strip() or "این تصویر را با جزئیات توصیف و تحلیل کن."
-        history = load_chat_history(uid, provider)
+        conversation_id = context.user_data.setdefault("active_conversations", {}).get(provider, "default")
+        history = load_chat_history(uid, provider, conversation_id)
         user_text = f"[تصویر پیوست شد] {prompt}"
         vision_message = {
             "role": "user",
@@ -3727,7 +3777,7 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
         answer, usage, used_model, headers = await chat_completion(provider, messages, model=model, user_id=uid)
         history.extend([{"role": "user", "content": user_text}, {"role": "assistant", "content": answer}])
         trim_history(history)
-        save_chat_history(uid, provider, history)
+        save_chat_history(uid, provider, history, conversation_id)
         record_usage(uid, provider, used_model, "vision", usage, "ok", detail="Telegram image analysis")
         free_usage_add(uid, "text")
         context.application.bot_data.setdefault("free_last_done", {})[("text", uid)] = time.time()
@@ -4043,9 +4093,10 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
         context.user_data["_free_kind"] = "text"
     histories = context.user_data.setdefault("history", {})
     history_provider = provider
-    history = histories.setdefault(history_provider, [])
-    if not history:
-        history.extend(load_chat_history(user_id, provider))
+    active_conversations = context.user_data.setdefault("active_conversations", {})
+    conversation_id = active_conversations.get(history_provider, "default")
+    history = load_chat_history(user_id, history_provider, conversation_id)
+    histories[history_provider] = history
     history.append({"role": "user", "content": prompt})
     trim_history(history)
     ws_active_txt = ""
@@ -4090,7 +4141,7 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
         answer, usage, model, response_headers, provider = await chat_with_failover(provider, messages_to_send, active_model, user_id, paid_max_tokens, not paid_text_reserved)
         history.append({"role": "assistant", "content": answer})
         trim_history(history)
-        save_chat_history(user_id, history_provider, history)
+        save_chat_history(user_id, history_provider, history, conversation_id)
         if paid_text_reserved:
             actual_tenths, bill_src, bill_note = await resolve_kaya_charge(
                 user_id, active_model, usage, req_started, usage.get("_response_id"))
@@ -4223,9 +4274,12 @@ async def jobs_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.message.reply_text(t(lang, "jobs_err", job_id=job_id, err=str(e)[:700]))
 async def reset(update: Update, context: ContextTypes.DEFAULT_TYPE):
     lang = get_user_lang(update.effective_user.id, context) if update.effective_user else "fa"
-    context.user_data["history"] = {}
+    provider = selected_provider(update.effective_user.id)
+    conversation_id = context.user_data.setdefault("active_conversations", {}).get(provider, "default")
+    context.user_data.setdefault("history", {})[provider] = []
     with db() as c:
-        c.execute("DELETE FROM telegram_chat_history WHERE user_id=?", (update.effective_user.id,))
+        c.execute("DELETE FROM telegram_chat_history WHERE user_id=? AND provider=? AND conversation_id=?",
+                  (update.effective_user.id, provider, conversation_id))
     await update.message.reply_text(t(lang, "reset_done"))
 
 
@@ -5100,6 +5154,9 @@ def main():
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("app_pair", app_pair_command))
     app.add_handler(CommandHandler("survey", survey_command))
+    app.add_handler(CommandHandler("newchat", newchat_command))
+    app.add_handler(CommandHandler("chats", chats_command))
+    app.add_handler(CommandHandler("switchchat", switchchat_command))
     app.add_handler(CommandHandler("cancel", cancel_command))
     app.add_handler(CommandHandler("broadcast", broadcast_command))
     app.add_handler(CommandHandler("tickets", tickets_command))
