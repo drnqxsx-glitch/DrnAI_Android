@@ -346,7 +346,8 @@ async def chat(req: ChatRequest, uid: int = Depends(current_user)):
     lock = _chat_locks.setdefault(uid, asyncio.Lock())
     async with lock:
         now = asyncio.get_running_loop().time()
-        if now - _last_request.get(uid, 0) < 2.0:
+        last_request = _last_request.get(uid)
+        if last_request is not None and now - last_request < 2.0:
             raise HTTPException(429, "برای ارسال پیام بعدی کمی صبر کنید.")
         if bot.free_daily_left(uid, "text") <= 0 and uid != bot.ADMIN_ID:
             raise HTTPException(429, "سهمیه رایگان امروز تمام شده است.")
@@ -422,7 +423,8 @@ async def generate_image(req: ImageRequest, uid: int = Depends(current_user)):
     lock = _image_locks.setdefault(uid, asyncio.Lock())
     async with lock:
         now = asyncio.get_running_loop().time()
-        if now - _image_last_request.get(uid, 0) < max(15, int(bot.FREE_IMAGE_COOLDOWN)):
+        last_request = _image_last_request.get(uid)
+        if last_request is not None and now - last_request < max(15, int(bot.FREE_IMAGE_COOLDOWN)):
             raise HTTPException(429, "برای تولید تصویر بعدی هنوز باید کمی صبر کنید.")
         _image_last_request[uid] = now
         model = bot.selected_image_model(uid)
