@@ -5,8 +5,7 @@ on:
   push:
     paths:
       - 'android/**'
-      - 'bot_source_3.7.18/android_backend/**'
-      - 'bot_source_3.7.18/requirements.txt'
+      - 'bot_source_3.7.18/**'
       - '.github/workflows/android-apk.yml'
 
 jobs:
@@ -19,6 +18,15 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Validate Telegram bot and Android API syntax
+        run: |
+          python -m py_compile bot_source_3.7.18/bot.py
+          python -m py_compile bot_source_3.7.18/android_backend/api_server.py
 
       - name: Locate Android SDK
         run: |
