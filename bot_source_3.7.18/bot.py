@@ -449,6 +449,11 @@ def init_db():
         c.execute("CREATE INDEX IF NOT EXISTS idx_payment_status_created ON payment_requests(status, created_at)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_usage_user_ts ON usage(user_id, ts)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_wallet_tx_user ON wallet_transactions(user_id, id)")
+        c.execute("""CREATE TABLE IF NOT EXISTS wallet_credit_events (
+            idempotency_key TEXT PRIMARY KEY, user_id INTEGER NOT NULL,
+            tokens INTEGER NOT NULL, description TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
+        )""")
         c.execute("""CREATE TABLE IF NOT EXISTS promo_codes (
             code TEXT PRIMARY KEY,
             tokens INTEGER NOT NULL,
@@ -892,14 +897,36 @@ def wallet_refund(user_id, tenths, kind, description, refund_key=None):
                   (user_id, tenths, 'refund', description, now))
     return True
 
-def wallet_add_tokens(user_id, tokens, description, payment_id=None):
-    tenths=int(tokens)*10; now=datetime.now(timezone.utc).isoformat()
+def _wallet_credit_once(c, user_id, tokens, description, idempotency_key):
+    """Credit a wallet exactly once inside the caller's SQLite transaction."""
+    tokens = int(tokens)
+    if tokens <= 0:
+        raise ValueError("Wallet credit must be positive")
+    key = str(idempotency_key or "").strip()
+    if not key:
+        raise ValueError("An idempotency key is required for wallet credits")
+    now = datetime.now(timezone.utc).isoformat()
+    cur = c.execute(
+        "INSERT OR IGNORE INTO wallet_credit_events(idempotency_key,user_id,tokens,description,created_at) VALUES(?,?,?,?,?)",
+        (key, int(user_id), tokens, str(description)[:500], now),
+    )
+    if cur.rowcount != 1:
+        return False
+    tenths = tokens * 10
+    c.execute("INSERT OR IGNORE INTO wallets(user_id) VALUES(?)", (int(user_id),))
+    c.execute("UPDATE wallets SET balance_tenths=balance_tenths+?, purchased_tenths=purchased_tenths+? WHERE user_id=?",
+              (tenths, tenths, int(user_id)))
+    c.execute("INSERT INTO wallet_transactions(user_id,delta_tenths,kind,description,created_at) VALUES(?,?,?,?,?)",
+              (int(user_id), tenths, "purchase", str(description)[:500], now))
+    return True
+
+
+def wallet_add_tokens(user_id, tokens, description, payment_id=None, idempotency_key=None):
+    key = idempotency_key or (f"payment:{int(payment_id)}" if payment_id is not None else None)
+    if key is None:
+        key = f"legacy:{int(user_id)}:{secrets.token_hex(16)}"
     with db() as c:
-        c.execute("INSERT OR IGNORE INTO wallets(user_id) VALUES(?)", (user_id,))
-        c.execute("UPDATE wallets SET balance_tenths=balance_tenths+?, purchased_tenths=purchased_tenths+? WHERE user_id=?",
-                  (tenths,tenths,user_id))
-        c.execute("INSERT INTO wallet_transactions(user_id,delta_tenths,kind,description,created_at) VALUES(?,?,?,?,?)",
-                  (user_id,tenths,'purchase',description,now))
+        return _wallet_credit_once(c, user_id, tokens, description, key)
 
 def wallet_create_payment(user_id, tokens):
     now_dt = datetime.now(timezone.utc); now = now_dt.isoformat()
@@ -2252,7 +2279,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         with db() as c:
             has_tx = c.execute("SELECT 1 FROM wallet_transactions WHERE user_id=? LIMIT 1", (uid,)).fetchone()
         if not has_tx:
-            wallet_add_tokens(uid, WELCOME_BONUS_TOKENS, "هدیه خوش‌آمدگویی VIP")
+            wallet_add_tokens(uid, WELCOME_BONUS_TOKENS, "هدیه خوش‌آمدگویی VIP",
+                              idempotency_key=f"welcome:{int(uid)}")
     cur_lang = get_user_lang(uid, context)
     picker_msg = (
         "زبان 🇮🇷 ربات را انتخاب کن / 🇬🇧 Choose bot language:\n\n"
@@ -2851,11 +2879,9 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             if cur.rowcount == 1:
                 tenths = int(req["tokens"]) * 10
-                c.execute("INSERT OR IGNORE INTO wallets(user_id) VALUES(?)", (user_id,))
-                c.execute("UPDATE wallets SET balance_tenths=balance_tenths+?, purchased_tenths=purchased_tenths+? WHERE user_id=?",
-                          (tenths, tenths, user_id))
-                c.execute("INSERT INTO wallet_transactions(user_id,delta_tenths,kind,description,created_at) VALUES(?,?,?,?,?)",
-                          (user_id, tenths, "purchase", f"پرداخت خودکار #{request_id} (Ref:{ref_id})", now_iso))
+                _wallet_credit_once(c, user_id, int(req["tokens"]),
+                                    f"پرداخت خودکار #{request_id} (Ref:{ref_id})",
+                                    f"payment:auto:{int(request_id)}")
         grant_referral_on_first_approval(user_id)
         await q.edit_message_text(
             (f"پرداخت ✅ خودکار فاکتور #{request_id} تأیید شد و <b>{req['tokens']} توکن</b> به کیف پولت اضافه شد.\nکد پیگیری: <code>{html_escape(ref_id)}</code>"
@@ -2902,11 +2928,9 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 await q.answer(b(lang, "این درخواست هم‌زمان بررسی شده است.", "This request is being reviewed by another admin."),show_alert=True); return
             if decision == "approve":
                 tenths=int(req["tokens"])*10
-                c.execute("INSERT OR IGNORE INTO wallets(user_id) VALUES(?)",(req["user_id"],))
-                c.execute("UPDATE wallets SET balance_tenths=balance_tenths+?,purchased_tenths=purchased_tenths+? WHERE user_id=?",
-                          (tenths,tenths,req["user_id"]))
-                c.execute("INSERT INTO wallet_transactions(user_id,delta_tenths,kind,description,created_at) VALUES(?,?,?,?,?)",
-                          (req["user_id"],tenths,"purchase",f"تأیید پرداخت #{req_id}",datetime.now(timezone.utc).isoformat()))
+                _wallet_credit_once(c, int(req["user_id"]), int(req["tokens"]),
+                                    f"تأیید پرداخت #{req_id}",
+                                    f"payment:manual:{int(req_id)}")
         ref_bonus_user = None
         if decision == "approve":
             ref_bonus_user = grant_referral_on_first_approval(int(req["user_id"]))
@@ -3317,9 +3341,9 @@ def redeem_promo_code(user_id: int, raw_code: str, lang: str = "fa") -> tuple[bo
         )
         if cur.rowcount != 1:
             return False, b(lang, "ظرفیت استفاده از این کد تخفیف تمام شده است.", "This promo code has reached its usage limit.")
-        c.execute("INSERT INTO promo_redemptions(code,user_id,redeemed_at) VALUES(?,?,?)", (code, user_id, now))
         tokens = int(row["tokens"])
-    wallet_add_tokens(user_id, tokens, f"کد تخفیف {code}")
+        c.execute("INSERT INTO promo_redemptions(code,user_id,redeemed_at) VALUES(?,?,?)", (code, user_id, now))
+        _wallet_credit_once(c, user_id, tokens, f"کد تخفیف {code}", f"promo:{code}:{int(user_id)}")
     return True, (f"کد ✅ <b>{html_escape(code)}</b> اعمال شد و <b>{tokens} توکن</b> به کیف پولت اضافه شد."
                   if lang != "en" else f"✅ Promo code <b>{html_escape(code)}</b> applied. <b>{tokens} tokens</b> were added to your wallet.")
 
@@ -3349,7 +3373,9 @@ def grant_referral_on_first_approval(referred_user_id: int):
         )
         if cur.rowcount != 1:
             return None
-    wallet_add_tokens(referrer_id, REFERRAL_BONUS_TOKENS, f"پاداش معرفی کاربر {referred_user_id}")
+        _wallet_credit_once(c, referrer_id, REFERRAL_BONUS_TOKENS,
+                            f"پاداش معرفی کاربر {referred_user_id}",
+                            f"referral:{int(referred_user_id)}")
     return referrer_id
 
 def wallet_history_lines(user_id, limit=5, lang="fa"):
