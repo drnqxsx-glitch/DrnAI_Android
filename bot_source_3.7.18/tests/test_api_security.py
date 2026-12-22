@@ -136,11 +136,6 @@ class ApiSecurityTests(unittest.TestCase):
         original = bot.gateway_verify_payment
         bot.gateway_verify_payment = fake_verify
         try:
-            results = asyncio.run(asyncio.gather(
-                api.verify_invoice(invoice_id, 101),
-                api.verify_invoice(invoice_id, 101),
-            )) if False else None
-
             async def run_both():
                 return await asyncio.gather(
                     api.verify_invoice(invoice_id, 101),
