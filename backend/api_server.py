@@ -176,6 +176,7 @@ async def me(uid: int = Depends(current_user)):
     w = bot.wallet_balance(uid)
     return {
         "user_id": uid,
+        "is_admin": uid == bot.ADMIN_ID,
         "language": lang,
         "wallet_tokens": round(w["balance_tenths"] / 10, 1),
         "bot_version": bot.BOT_VERSION,
@@ -482,6 +483,31 @@ async def support(uid: int = Depends(current_user)):
             (uid,),
         ).fetchall()
     return {"tickets": [dict(row) for row in rows], "contact": "https://t.me/Drnqx"}
+
+@app.get("/v1/admin/overview")
+async def admin_overview(uid: int = Depends(current_user)):
+    if uid != bot.ADMIN_ID:
+        raise HTTPException(403, "دسترسی مدیریت لازم است.")
+    now = datetime.now(timezone.utc).timestamp()
+    with bot.db() as c:
+        total_users = c.execute("SELECT COUNT(*) FROM bot_users").fetchone()[0]
+        active_24h = c.execute("SELECT COUNT(*) FROM bot_users WHERE last_seen>=?", (now - 86400,)).fetchone()[0]
+        active_7d = c.execute("SELECT COUNT(*) FROM bot_users WHERE last_seen>=?", (now - 7 * 86400,)).fetchone()[0]
+        request_count = c.execute("SELECT COUNT(*) FROM usage").fetchone()[0]
+        failed_count = c.execute("SELECT COUNT(*) FROM usage WHERE status='error'").fetchone()[0]
+        pending_payments = c.execute("SELECT COUNT(*) FROM payment_requests WHERE status IN ('review','awaiting_payment')").fetchone()[0]
+        approved_rial = c.execute("SELECT COALESCE(SUM(amount_rial),0) FROM payment_requests WHERE status='approved'").fetchone()[0]
+        open_tickets = c.execute("SELECT COUNT(*) FROM support_tickets WHERE status='open'").fetchone()[0]
+        feedback = c.execute("SELECT COUNT(*),ROUND(AVG(rating),2) FROM user_feedback").fetchone()
+        ledger = c.execute("SELECT COALESCE(SUM(profit_tenths),0),COALESCE(SUM(provider_cost_toman),0) FROM paid_ledger").fetchone()
+    return {
+        "users_total": int(total_users), "active_24h": int(active_24h), "active_7d": int(active_7d),
+        "requests_total": int(request_count), "requests_failed": int(failed_count),
+        "payments_pending": int(pending_payments), "approved_rial": int(approved_rial),
+        "support_open": int(open_tickets), "feedback_count": int(feedback[0]),
+        "feedback_average": float(feedback[1] or 0),
+        "profit_tokens": round(int(ledger[0]) / 10, 1), "provider_cost_toman": round(float(ledger[1]), 2),
+    }
 
 @app.get("/v1/admin/support")
 async def admin_support(uid: int = Depends(current_user)):
