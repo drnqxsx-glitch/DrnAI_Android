@@ -24,6 +24,40 @@ bot.init_db()
 bot.init_lang_db()
 bot.init_admin_db()
 
+def init_app_conversations():
+    """Add non-destructive multi-conversation support to the existing app message table."""
+    with bot.db() as c:
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS app_conversations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                title TEXT NOT NULL DEFAULT 'گفت‌وگوی جدید',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+        """)
+        columns = {row["name"] for row in c.execute("PRAGMA table_info(app_chat_messages)").fetchall()}
+        if "conversation_id" not in columns:
+            c.execute("ALTER TABLE app_chat_messages ADD COLUMN conversation_id INTEGER")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_app_conversations_user ON app_conversations(user_id, updated_at)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_app_messages_conversation ON app_chat_messages(conversation_id, id)")
+        legacy_users = c.execute(
+            "SELECT DISTINCT user_id FROM app_chat_messages WHERE conversation_id IS NULL"
+        ).fetchall()
+        for row in legacy_users:
+            uid = int(row["user_id"])
+            now = utcnow().isoformat()
+            cur = c.execute(
+                "INSERT INTO app_conversations(user_id,title,created_at,updated_at) VALUES(?,?,?,?)",
+                (uid, "گفت‌وگوی قبلی", now, now)
+            )
+            c.execute(
+                "UPDATE app_chat_messages SET conversation_id=? WHERE user_id=? AND conversation_id IS NULL",
+                (cur.lastrowid, uid)
+            )
+
+init_app_conversations()
+
 def utcnow():
     return datetime.now(timezone.utc)
 
@@ -35,6 +69,10 @@ class PairRequest(BaseModel):
 
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=12000)
+    conversation_id: Optional[int] = None
+
+class ConversationRequest(BaseModel):
+    title: str = Field(default="گفت‌وگوی جدید", min_length=1, max_length=80)
 
 async def current_user(authorization: Optional[str] = Header(default=None)) -> int:
     if not authorization or not authorization.startswith("Bearer "):
@@ -169,6 +207,45 @@ async def verify_invoice(invoice_id: int, uid: int = Depends(current_user)):
     bot.grant_referral_on_first_approval(uid)
     return {"ok": True, "status": "approved", "tokens": int(req["tokens"]), "reference": str(ref_id)}
 
+@app.get("/v1/conversations")
+async def conversations(uid: int = Depends(current_user)):
+    with bot.db() as c:
+        rows = c.execute(
+            "SELECT v.id,v.title,v.created_at,v.updated_at,COUNT(m.id) AS message_count "
+            "FROM app_conversations v LEFT JOIN app_chat_messages m ON m.conversation_id=v.id "
+            "WHERE v.user_id=? GROUP BY v.id ORDER BY v.updated_at DESC LIMIT 50",
+            (uid,)
+        ).fetchall()
+    return {"conversations": [
+        {"id": int(r["id"]), "title": r["title"], "created_at": r["created_at"],
+         "updated_at": r["updated_at"], "message_count": int(r["message_count"])}
+        for r in rows
+    ]}
+
+@app.post("/v1/conversations")
+async def create_conversation(req: ConversationRequest = ConversationRequest(), uid: int = Depends(current_user)):
+    now = utcnow().isoformat()
+    with bot.db() as c:
+        cur = c.execute(
+            "INSERT INTO app_conversations(user_id,title,created_at,updated_at) VALUES(?,?,?,?)",
+            (uid, req.title, now, now)
+        )
+        conversation_id = int(cur.lastrowid)
+    return {"id": conversation_id, "title": req.title, "created_at": now, "updated_at": now}
+
+@app.delete("/v1/conversations/{conversation_id}")
+async def delete_conversation(conversation_id: int, uid: int = Depends(current_user)):
+    with bot.db() as c:
+        row = c.execute(
+            "SELECT id FROM app_conversations WHERE id=? AND user_id=?",
+            (conversation_id, uid)
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "گفت‌وگو پیدا نشد.")
+        c.execute("DELETE FROM app_chat_messages WHERE conversation_id=? AND user_id=?", (conversation_id, uid))
+        c.execute("DELETE FROM app_conversations WHERE id=? AND user_id=?", (conversation_id, uid))
+    return {"ok": True}
+
 @app.get("/v1/models")
 async def models(uid: int = Depends(current_user)):
     provider = bot.selected_provider(uid)
@@ -189,6 +266,22 @@ async def chat(req: ChatRequest, uid: int = Depends(current_user)):
     prompt = req.message.strip()
     if not prompt:
         raise HTTPException(400, "پیام خالی است.")
+    conversation_id = req.conversation_id
+    with bot.db() as c:
+        if conversation_id is None:
+            now_iso = utcnow().isoformat()
+            cur = c.execute(
+                "INSERT INTO app_conversations(user_id,title,created_at,updated_at) VALUES(?,?,?,?)",
+                (uid, prompt[:48], now_iso, now_iso)
+            )
+            conversation_id = int(cur.lastrowid)
+        else:
+            exists = c.execute(
+                "SELECT id FROM app_conversations WHERE id=? AND user_id=?",
+                (conversation_id, uid)
+            ).fetchone()
+            if not exists:
+                raise HTTPException(404, "گفت‌وگو پیدا نشد.")
     provider = bot.selected_provider(uid)
     model = bot.selected_model(uid, provider)
     lang = bot.get_user_lang(uid)
@@ -212,8 +305,8 @@ async def chat(req: ChatRequest, uid: int = Depends(current_user)):
     async with lock:
         with bot.db() as c:
             rows = c.execute(
-                "SELECT role,content FROM app_chat_messages WHERE user_id=? ORDER BY id DESC LIMIT 12",
-                (uid,)
+                "SELECT role,content FROM app_chat_messages WHERE user_id=? AND conversation_id=? ORDER BY id DESC LIMIT 12",
+                (uid, conversation_id)
             ).fetchall()
         history = [{"role": r["role"], "content": r["content"]} for r in reversed(rows)]
         history.append({"role": "user", "content": prompt})
@@ -227,17 +320,22 @@ async def chat(req: ChatRequest, uid: int = Depends(current_user)):
             now_iso = utcnow().isoformat()
             with bot.db() as c:
                 c.execute(
-                    "INSERT INTO app_chat_messages(user_id,role,content,created_at) VALUES(?,?,?,?)",
-                    (uid, "user", prompt, now_iso)
+                    "INSERT INTO app_chat_messages(user_id,conversation_id,role,content,created_at) VALUES(?,?,?,?,?)",
+                    (uid, conversation_id, "user", prompt, now_iso)
                 )
                 c.execute(
-                    "INSERT INTO app_chat_messages(user_id,role,content,created_at) VALUES(?,?,?,?)",
-                    (uid, "assistant", answer, now_iso)
+                    "INSERT INTO app_chat_messages(user_id,conversation_id,role,content,created_at) VALUES(?,?,?,?,?)",
+                    (uid, conversation_id, "assistant", answer, now_iso)
                 )
                 c.execute(
-                    "DELETE FROM app_chat_messages WHERE user_id=? AND id NOT IN "
-                    "(SELECT id FROM app_chat_messages WHERE user_id=? ORDER BY id DESC LIMIT 40)",
-                    (uid, uid)
+                    "DELETE FROM app_chat_messages WHERE user_id=? AND conversation_id=? AND id NOT IN "
+                    "(SELECT id FROM app_chat_messages WHERE user_id=? AND conversation_id=? ORDER BY id DESC LIMIT 40)",
+                    (uid, conversation_id, uid, conversation_id)
+                )
+            with bot.db() as c:
+                c.execute(
+                    "UPDATE app_conversations SET updated_at=?, title=CASE WHEN title='گفت‌وگوی جدید' THEN ? ELSE title END WHERE id=? AND user_id=?",
+                    (now_iso, prompt[:48], conversation_id, uid)
                 )
             bot.record_usage(uid, used_provider, used_model, "text", usage, "ok", detail="Android local app")
             bot.free_usage_add(uid, "text")
@@ -246,27 +344,54 @@ async def chat(req: ChatRequest, uid: int = Depends(current_user)):
                 "model": bot.short_model_name(used_model),
                 "provider": used_provider,
                 "remaining_free": max(0, bot.free_daily_left(uid, "text")),
+                "conversation_id": conversation_id,
             }
         except Exception as exc:
             bot.record_usage(uid, provider, model, "text", status="error", detail=f"Android app: {exc}")
             raise HTTPException(502, str(exc)[:1200])
 
 @app.get("/v1/history")
-async def history(uid: int = Depends(current_user)):
+async def history(conversation_id: Optional[int] = None, uid: int = Depends(current_user)):
     with bot.db() as c:
-        rows = c.execute(
-            "SELECT role,content,created_at FROM app_chat_messages WHERE user_id=? ORDER BY id DESC LIMIT 40",
-            (uid,)
-        ).fetchall()
-    return {"messages": [
+        if conversation_id is None:
+            row = c.execute(
+                "SELECT id FROM app_conversations WHERE user_id=? ORDER BY updated_at DESC LIMIT 1",
+                (uid,)
+            ).fetchone()
+            conversation_id = int(row["id"]) if row else None
+        if conversation_id is not None:
+            owned = c.execute(
+                "SELECT id FROM app_conversations WHERE id=? AND user_id=?",
+                (conversation_id, uid)
+            ).fetchone()
+            if not owned:
+                raise HTTPException(404, "گفت‌وگو پیدا نشد.")
+            rows = c.execute(
+                "SELECT role,content,created_at FROM app_chat_messages WHERE user_id=? AND conversation_id=? ORDER BY id DESC LIMIT 40",
+                (uid, conversation_id)
+            ).fetchall()
+        else:
+            rows = []
+    return {"conversation_id": conversation_id, "messages": [
         {"role": r["role"], "content": r["content"], "created_at": r["created_at"]}
         for r in reversed(rows)
     ]}
 
 @app.delete("/v1/history")
-async def clear_history(uid: int = Depends(current_user)):
+async def clear_history(conversation_id: Optional[int] = None, uid: int = Depends(current_user)):
+    if conversation_id is None:
+        raise HTTPException(400, "شناسه گفت‌وگو لازم است.")
     with bot.db() as c:
-        c.execute("DELETE FROM app_chat_messages WHERE user_id=?", (uid,))
+        owned = c.execute(
+            "SELECT id FROM app_conversations WHERE id=? AND user_id=?",
+            (conversation_id, uid)
+        ).fetchone()
+        if not owned:
+            raise HTTPException(404, "گفت‌وگو پیدا نشد.")
+        c.execute(
+            "DELETE FROM app_chat_messages WHERE user_id=? AND conversation_id=?",
+            (uid, conversation_id)
+        )
     return {"ok": True}
 
 @app.get("/v1/support")
