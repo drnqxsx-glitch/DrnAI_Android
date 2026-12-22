@@ -536,6 +536,11 @@ def init_db():
         if "conversation_id" not in history_columns:
             c.execute("ALTER TABLE telegram_chat_history ADD COLUMN conversation_id TEXT NOT NULL DEFAULT 'default'")
         c.execute("CREATE INDEX IF NOT EXISTS idx_telegram_history_user_provider ON telegram_chat_history(user_id, provider, conversation_id, id)")
+        c.execute("""CREATE TABLE IF NOT EXISTS active_chat_conversations (
+            user_id INTEGER NOT NULL, provider TEXT NOT NULL,
+            conversation_id TEXT NOT NULL, updated_at TEXT NOT NULL,
+            PRIMARY KEY(user_id, provider)
+        )""")
         c.execute("""CREATE TABLE IF NOT EXISTS support_tickets (
             id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,
             subject TEXT NOT NULL, message TEXT NOT NULL,
@@ -2307,6 +2312,7 @@ async def newchat_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     provider = selected_provider(uid)
     conversation_id = secrets.token_hex(4)
     context.user_data.setdefault("active_conversations", {})[provider] = conversation_id
+    set_active_conversation(uid, provider, conversation_id)
     context.user_data.setdefault("history", {})[provider] = []
     await update.effective_message.reply_text(f"گفت‌وگوی جدید ساخته شد. شناسه: {conversation_id}")
 
@@ -2345,6 +2351,7 @@ async def switchchat_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
         await update.effective_message.reply_text("این گفت‌وگو پیدا نشد یا متعلق به حساب تو نیست.")
         return
     context.user_data.setdefault("active_conversations", {})[provider] = conversation_id
+    set_active_conversation(uid, provider, conversation_id)
     context.user_data.setdefault("history", {})[provider] = load_chat_history(uid, provider, conversation_id)
     await update.effective_message.reply_text(f"گفت‌وگوی فعال تغییر کرد: {conversation_id}")
 
@@ -3335,6 +3342,22 @@ def with_system_prompt(history, lang="fa", assistant_mode="general"):
         prompt += "\n\nACTIVE ASSISTANT MODE: " + presets[assistant_mode]
     return [{"role": "system", "content": prompt}] + list(history)
 
+def get_active_conversation(user_id: int, provider: str) -> str:
+    with db() as c:
+        row = c.execute(
+            "SELECT conversation_id FROM active_chat_conversations WHERE user_id=? AND provider=?",
+            (int(user_id), str(provider)),
+        ).fetchone()
+    return str(row["conversation_id"]) if row else "default"
+
+def set_active_conversation(user_id: int, provider: str, conversation_id: str):
+    with db() as c:
+        c.execute(
+            "INSERT INTO active_chat_conversations(user_id,provider,conversation_id,updated_at) VALUES(?,?,?,?) "
+            "ON CONFLICT(user_id,provider) DO UPDATE SET conversation_id=excluded.conversation_id,updated_at=excluded.updated_at",
+            (int(user_id), str(provider), str(conversation_id), datetime.now(timezone.utc).isoformat()),
+        )
+
 def load_chat_history(user_id: int, provider: str, conversation_id: str = "default", limit: int = 12):
     with db() as c:
         rows = c.execute(
@@ -3763,7 +3786,7 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
         encoded = base64.b64encode(raw).decode("ascii")
         mime = "image/jpeg"
         prompt = (message.caption or "").strip() or "این تصویر را با جزئیات توصیف و تحلیل کن."
-        conversation_id = context.user_data.setdefault("active_conversations", {}).get(provider, "default")
+        conversation_id = context.user_data.setdefault("active_conversations", {}).get(provider) or get_active_conversation(uid, provider)
         history = load_chat_history(uid, provider, conversation_id)
         user_text = f"[تصویر پیوست شد] {prompt}"
         vision_message = {
@@ -4275,7 +4298,7 @@ async def jobs_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def reset(update: Update, context: ContextTypes.DEFAULT_TYPE):
     lang = get_user_lang(update.effective_user.id, context) if update.effective_user else "fa"
     provider = selected_provider(update.effective_user.id)
-    conversation_id = context.user_data.setdefault("active_conversations", {}).get(provider, "default")
+    conversation_id = context.user_data.setdefault("active_conversations", {}).get(provider) or get_active_conversation(uid, provider)
     context.user_data.setdefault("history", {})[provider] = []
     with db() as c:
         c.execute("DELETE FROM telegram_chat_history WHERE user_id=? AND provider=? AND conversation_id=?",
