@@ -1,0 +1,37 @@
+KayaAI usage report (credentials and personal data hidden)
+Summary:
+  totalRequests: 19
+  successfulRequests: 17
+  failedRequests: 2
+  successRate: 89.47
+  totalInputTokens: 517
+  totalOutputTokens: 745
+  totalCredits: 8.7631
+
+Cost by model:
+{"model": "openai/gpt-6.3-astra", "provider": "openai", "requests": 10, "inputTokens": 75, "outputTokens": 191, "credits": 8.4047}
+{"model": "deepseek/deepseek-v4.1-flash-1017", "provider": "deepseek", "requests": 5, "inputTokens": 198, "outputTokens": 355, "credits": 0.232}
+{"model": "openai/gpt-6-luna", "provider": "openai", "requests": 4, "inputTokens": 244, "outputTokens": 199, "credits": 0.1264}
+
+Recent history: 19 rows (total=19, hasMore=False)
+{"model": "deepseek/deepseek-v4.1-flash-1017", "provider": "deepseek", "requestType": "chat", "inputTokens": 44, "outputTokens": 104, "credits": 0.0938, "status": "success", "createdAt": "2026-12-20T21:30:00.206Z"}
+{"model": "openai/gpt-6.3-astra", "provider": "openai", "requestType": "chat", "inputTokens": 7, "outputTokens": 23, "credits": 0.9955, "status": "success", "createdAt": "2026-12-20T21:29:05.218Z"}
+{"model": "deepseek/deepseek-v4.1-flash-1017", "provider": "deepseek", "requestType": "chat", "inputTokens": 45, "outputTokens": 115, "credits": 0.0386, "status": "success", "createdAt": "2026-12-20T21:14:59.475Z"}
+{"model": "openai/gpt-6.3-astra", "provider": "openai", "requestType": "chat", "inputTokens": 7, "outputTokens": 24, "credits": 1.0363, "status": "success", "createdAt": "2026-12-20T21:10:09.828Z"}
+{"model": "openai/gpt-6.3-astra", "provider": "openai", "requestType": "chat", "inputTokens": 7, "outputTokens": 23, "credits": 0.9955, "status": "success", "createdAt": "2026-12-20T21:06:59.432Z"}
+{"model": "openai/gpt-6.3-astra", "provider": "openai", "requestType": "chat", "inputTokens": 7, "outputTokens": 22, "credits": 0.9547, "status": "success", "createdAt": "2026-12-20T20:52:33.218Z"}
+{"model": "openai/gpt-6.3-astra", "provider": "openai", "requestType": "chat", "inputTokens": 25, "outputTokens": 28, "credits": 1.3464, "status": "success", "createdAt": "2026-12-20T20:50:58.524Z"}
+{"model": "openai/gpt-6.3-astra", "provider": "openai", "requestType": "chat", "inputTokens": 7, "outputTokens": 20, "credits": 0.8731, "status": "success", "createdAt": "2026-12-20T20:50:00.944Z"}
+{"model": "openai/gpt-6.3-astra", "provider": "openai", "requestType": "chat", "inputTokens": 8, "outputTokens": 37, "credits": 1.5749, "status": "success", "createdAt": "2026-12-20T20:46:42.781Z"}
+{"model": "deepseek/deepseek-v4.1-flash-1017", "provider": "deepseek", "requestType": "chat", "inputTokens": 47, "outputTokens": 32, "credits": 0.0294, "status": "success", "createdAt": "2026-12-20T20:24:36.627Z"}
+{"model": "openai/gpt-6.3-astra", "provider": "openai", "requestType": "chat", "inputTokens": 7, "outputTokens": 14, "credits": 0.6283, "status": "success", "createdAt": "2026-12-20T20:24:20.090Z"}
+{"model": "deepseek/deepseek-v4.1-flash-1017", "provider": "deepseek", "requestType": "chat", "inputTokens": 31, "outputTokens": 51, "credits": 0.0281, "status": "success", "createdAt": "2026-12-20T19:15:43.610Z"}
+{"model": "deepseek/deepseek-v4.1-flash-1017", "provider": "deepseek", "requestType": "chat", "inputTokens": 31, "outputTokens": 53, "credits": 0.0421, "status": "success", "createdAt": "2026-12-20T15:53:18.699Z"}
+{"model": "openai/gpt-6.3-astra", "provider": "openai", "requestType": "chat", "inputTokens": 0, "outputTokens": 0, "credits": 0, "status": "insufficient_credits", "createdAt": "2026-12-20T15:50:41.063Z"}
+{"model": "openai/gpt-6.3-astra", "provider": "openai", "requestType": "chat", "inputTokens": 0, "outputTokens": 0, "credits": 0, "status": "insufficient_credits", "createdAt": "2026-12-20T14:22:20.911Z"}
+{"model": "openai/gpt-6-luna", "provider": "openai", "requestType": "chat", "inputTokens": 145, "outputTokens": 68, "credits": 0.0495, "status": "success", "createdAt": "2026-12-20T14:11:03.590Z"}
+{"model": "openai/gpt-6-luna", "provider": "openai", "requestType": "chat", "inputTokens": 59, "outputTokens": 87, "credits": 0.0504, "status": "success", "createdAt": "2026-12-20T14:08:58.652Z"}
+{"model": "openai/gpt-6-luna", "provider": "openai", "requestType": "chat", "inputTokens": 33, "outputTokens": 16, "credits": 0.0115, "status": "success", "createdAt": "2026-12-20T14:08:48.061Z"}
+{"model": "openai/gpt-6-luna", "provider": "openai", "requestType": "chat", "inputTokens": 7, "outputTokens": 28, "credits": 0.015, "status": "success", "createdAt": "2026-12-20T14:08:41.516Z"}
+
+No API key, account ID, email, phone, balance, masked key, or authorization header was printed.

@@ -1,0 +1,480 @@
+Drn AI / KayaAI diagnostic (secrets hidden)
+Project: /data/data/com.termux/files/home/telegram_ai_bot_v250
+Base URL: https://kayaai.ir/api/v1
+
+[GET /models]
+Response top-level shape: {"object": "<string>", "data": {"type": "list", "length": 377, "first_item_shape": {"id": "<string>", "object": "<string>", "created": "int", "owned_by": "<string>"}}}
+Models found: 377
+{"id": "~anthropic/claude-fable-latest", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "~anthropic/claude-haiku-latest", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "~anthropic/claude-opus-latest", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "~anthropic/claude-sonnet-latest", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "~deepseek/deepseek-flash-latest", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "~deepseek/deepseek-flash-latest:tee", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "~deepseek/deepseek-pro-latest", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "~deepseek/deepseek-v4-flash-latest", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "~google/gemini-carbon-latest", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "~google/gemini-flash-latest", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "~google/gemini-helium-latest", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "~google/gemini-neon-latest", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "~google/gemini-pro-latest", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "~moonshotai/kimi-latest", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "~moonshotai/kimi-latest:tee", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "~moonshotai/kimi-pro-latest", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "~moonshotai/kimi-pro-latest:tee", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "~openai/gpt-astra-latest", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "~openai/gpt-luna-latest", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "~openai/gpt-mini-latest", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "~openai/gpt-sol-latest", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "~openai/gpt-terra-latest", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "~x-ai/grok-latest", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "~z-ai/glm-flash-latest", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "~z-ai/glm-flash-latest:tee", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "~z-ai/glm-latest", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "~z-ai/glm-latest:tee", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "aion-labs/aion-3.5", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "aion-labs/aion-3.5-mini", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "aion-labs/aion-2.0", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "aion-labs/aion-3.0", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "aion-labs/aion-3.0-mini", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "aion-labs/aion-rp-llama-3.1-8b", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "amazon/ergo-1.0", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "amazon/ergo-1.0:batch", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "amazon/ergo-1.0:tee", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "amazon/nova-2-lite-v1", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "amazon/nova-lite-v1", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "amazon/nova-micro-v1", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "amazon/nova-pro-v1", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "anthropic/claude-fable-5", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "anthropic/claude-fable-5.1", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "anthropic/claude-fable-5.2", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "anthropic/claude-haiku-4.5", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "anthropic/claude-haiku-5.5", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "anthropic/claude-opus-4.1", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "anthropic/claude-opus-4.5", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "anthropic/claude-opus-4.6", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "anthropic/claude-opus-4.7", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "anthropic/claude-opus-4.8", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "anthropic/claude-opus-5", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "anthropic/claude-opus-5.5", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "anthropic/claude-opus-5.6", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "anthropic/claude-sonnet-4.5", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "anthropic/claude-sonnet-4.6", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "anthropic/claude-sonnet-5", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "anthropic/claude-sonnet-5.5", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "anthropic/claude-sonnet-5.6", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "baidu/ernie-5.5-flash-preview", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "baidu/ernie-light-dt-1.0-intl", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "bytedance/ui-tars-1.5-7b", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "bytedance-seed/seed-2-1-turbo", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "bytedance-seed/seed-2.0-lite", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "bytedance-seed/seed-2.0-mini", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "cognitivecomputations/dolphin-mistral-24b-venice-edition", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "cohere/command-a", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "cohere/command-a-plus", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "cohere/command-r-08-2024", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "cohere/command-r-plus-08-2024", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "cohere/command-r7b-12-2024", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "deepseek/deepseek-chat", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "deepseek/deepseek-chat-v3-0324", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "deepseek/deepseek-chat-v3.1", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "deepseek/deepseek-v3.1-terminus", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "deepseek/deepseek-v3.2", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "deepseek/deepseek-v3.2-exp", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "deepseek/deepseek-v4-flash", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "deepseek/deepseek-v4-flash-0731", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "deepseek/deepseek-v4-flash-vision-exp", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "deepseek/deepseek-v4-pro", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "deepseek/deepseek-v4-pro-0813", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "deepseek/deepseek-v4.1-flash", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "deepseek/deepseek-v4.1-flash-1017", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "deepseek/deepseek-v4.1-flash-1017:tee", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "deepseek/deepseek-v4.1-flash-1214", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "deepseek/deepseek-v4.1-flash-1214:batch", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "deepseek/deepseek-v4.1-flash-1214:tee", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "deepseek/deepseek-r1-0528", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "elorian/glimpse", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "fireworks/ember-1", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "google/gemini-2.5-flash-lite", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "google/gemini-2.5-pro-preview", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "google/gemini-3-flash-preview", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "google/gemini-3.1-flash-lite", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "google/gemini-3.1-flash-lite-preview", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "google/gemini-3.1-pro-preview", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "google/gemini-3.1-pro-preview-customtools", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "google/gemini-3.5-flash", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "google/gemini-3.5-flash-lite", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "google/gemini-3.6-flash", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "google/gemini-3.7-flash", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "google/gemini-3.8-flash", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "google/gemini-4-argon", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "google/gemini-4-carbon", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "google/gemini-4-hydrogen", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "google/gemini-4-neon", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "google/gemini-helium", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "google/gemini-helium:batch", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "google/gemini-omni-1.1-flash", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "google/gemini-omni-1.2-flash", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "google/gemma-2-27b-it", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "google/gemma-3-12b-it", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "google/gemma-3-27b-it", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "google/gemma-3-4b-it", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "google/gemma-4-26b-a4b-it", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "google/gemma-4-26b-a4b-it:tee", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "google/gemma-4-31b-it", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "google/gemma-4-31b-it:tee", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "google/gemini-2.5-flash-image", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "google/gemini-3.1-flash-image-preview", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "google/gemini-3.1-flash-image", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "google/gemini-3.1-flash-lite-image", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "google/gemini-3.1-flash-lite-image:batch", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "google/gemini-nano-banana-2.1", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "google/gemini-nano-banana-2.1:batch", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "google/gemini-nano-banana-3", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "google/gemini-3-pro-image-preview", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "google/gemini-3-pro-image", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "gryphe/mythomax-l2-13b", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "ibm-granite/granite-4.2-8b", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "inclusionai/ling-3.0-flash", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "inclusionai/ling-3.1-flash", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "inclusionai/ling-3.2-air", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "inclusionai/ling-3.2-flash", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "inclusionai/lingsante-3.1-air-vl", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "inference-net/schematron-v2-small", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "inference-net/schematron-v2-turbo", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "juice/juice-1", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "kt/midm-k-3.0-pro", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "liquid/lfm-2.5-24b-a2b", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "liquid/lfm-3-1.7b", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "meta/muse-ember", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "meta/muse-ember-1.1", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "meta/muse-glimmer-1.5", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "meta/muse-glimmer-30b", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "meta/muse-spark-1.1", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "meta/muse-spark-1.2", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "meta/muse-spark-1.3", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "meta/muse-spark-open", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "meta/muse-wonder", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "meta-llama/llama-3.1-70b-instruct", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "meta-llama/llama-3.1-8b-instruct", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "meta-llama/llama-3.2-3b-instruct", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "meta-llama/llama-3.3-70b-instruct", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "meta-llama/llama-4-maverick", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "meta-llama/llama-4-scout", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "meta-llama/llama-guard-4-12b", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "microsoft/phi-4", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "minimax/minimax-m2.5", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "minimax/minimax-m2.7", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "minimax/minimax-m3", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "minimax/minimax-m3.1-flash", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "minimax/minimax-m4", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "mistralai/codestral-2508", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "mistralai/codestral-2508:batch", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "mistralai/ministral-14b-2512", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "mistralai/ministral-3b-2512", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "mistralai/ministral-8b-2512", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "mistralai/ministral-8b-2512:batch", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "mistralai/mistral-5-flash", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "mistralai/mistral-5-nano", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "mistralai/mistral-large-2512", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "mistralai/mistral-large-2512:batch", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "mistralai/mistral-large-4-0", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "mistralai/mistral-medium-3-5", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "mistralai/mistral-nemo", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "mistralai/mistral-small-24b-instruct-2501", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "mistralai/mistral-small-3.1-24b-instruct", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "mistralai/mistral-small-3.2-24b-instruct", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "mistralai/mistral-small-2603", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "mistralai/mistral-small-2603:batch", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "mistralai/pixtral-large-2502", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "mistralai/voxtral-small-24b-2507", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "moonshotai/kimi-k2.5", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "moonshotai/kimi-k2.6", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "moonshotai/kimi-k2.7-code", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "moonshotai/kimi-k3", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "moonshotai/kimi-k3:tee", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "moonshotai/kimi-k3.1-pro", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "moonshotai/kimi-k3.1-pro:tee", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "morph/morph-v3-fast", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "morph/morph-v3-large", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "motif-technologies/motif-3", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "nex-agi/nex-ic", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "nousresearch/hermes-4-405b", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "nvidia/nemotron-3-nano-30b-a3b", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "nvidia/nemotron-3-super-120b-a12b", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "nvidia/nemotron-3-ultra-550b-a55b", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "nvidia/nemotron-3.5-lightning", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "nvidia/nemotron-3.5-super-vl", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-audio", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-audio-mini", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-chat-latest", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-4.1", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-4.1-mini", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-4.1-nano", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-4o", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-4o-2024-05-13", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-4o-2024-08-06", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-4o-2024-11-20", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-4o-mini", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-4o-mini-2024-07-18", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-5", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-5-mini", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-5-nano", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-5.1", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-5.1-codex", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-5.1-codex-max", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-5.1-codex-mini", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-5.2", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-5.2-pro", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-5.2-codex", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-5.3-codex", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-5.4", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-5.4-image-2", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-5.4-mini", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-5.4-nano", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-5.4-pro", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-5.5", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-5.5-pro", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-5.6-luna", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-5.6-luna-pro", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-5.6-sol", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-5.6-sol-pro", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-5.6-terra", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-5.6-terra-pro", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-6-astra", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-6-astra-pro", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-6-luna", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-6-luna-pro", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-6-sol", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-6-sol-pro", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-6.1-sol", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-6.1-sol-pro", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-6.1-terra", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-6.1-terra-pro", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-6.2-astra", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-6.2-astra-pro", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-6.2-sol", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-6.2-sol-pro", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-6.3-astra", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-6.3-astra:batch", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-oss-120b", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-oss-20b", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "openai/gpt-oss-safeguard-20b", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "particle-ai/particle-1", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "perceptron/perceptron-mk1", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "perceptron/perceptron-mk1.5", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "perplexity/sonar", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "perplexity/sonar-deep-research", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "perplexity/sonar-pro", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "perplexity/sonar-pro-search", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "perplexity/sonar-reasoning-pro", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "prime-intellect/intellect-4", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "prism-ml/ternary-bonsai-2-27b", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "prism-ml/ternary-bonsai-2-9b", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen-plus", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen2.5-vl-72b-instruct", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen3-14b", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen3-235b-a22b-2507", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen3-30b-a3b", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen3-30b-a3b-instruct-2507", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen3-32b", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen3-coder-30b-a3b-instruct", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen3-coder", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen3-coder-flash", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen3-coder-next", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen3-next-80b-a3b-instruct", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen3-vl-235b-a22b-instruct", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen3-vl-30b-a3b-instruct", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen3-vl-8b-instruct", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen3.5-397b-a17b", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen3.5-plus-02-15", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen3.5-plus-20260420", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen3.5-122b-a10b", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen3.5-27b", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen3.5-27b:tee", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen3.5-35b-a3b", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen3.5-9b", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen3.5-flash-02-23", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen3.6-27b", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen3.6-27b:tee", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen3.6-35b-a3b", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen3.6-flash", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen3.6-plus", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen3.7-flash", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen3.7-max", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen3.7-plus", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen3.8-2.4t-a95b", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen3.8-27b", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen3.8-27b:tee", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen3.8-flash", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen3.8-max-0902", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen3.8-max-prime", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen3.8-omni-flash", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen4-35b-a3b", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen4-35b-a3b:batch", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen4-35b-a3b:tee", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen4-max", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen-2.5-72b-instruct", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "qwen/qwen-2.5-coder-32b-instruct", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "radixark/daisyrose-27b", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "reflection/beam-1.0-501b-a23b", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "rekaai/reka-edge", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "rekaai/reka-flash-3", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "relace/relace-apply-3", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "relace/relace-search", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "ricursiveai/ripple-65b-preview", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "sakana/fugu-max", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "sakana/fugu-ultra", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "sakana/fugu-ultra-v2", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "sakana/sakana-namazu", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "sao10k/l3-lunaris-8b", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "scaledown/extract", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "scaledown/summarize", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "stepfun/step-3.7-flash", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "stepfun/step-5", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "subquadratic/subq-savant-1.5", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "tencent/hy-mt2-1.8b", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "tencent/hy-mt2-30b-a3b", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "tencent/hy-mt2-7b", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "tencent/hy4", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "tencent/hy4-flash", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "thedrummer/cydonia-24b-v4.1", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "thedrummer/skyfall-36b-v2", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "thedrummer/unslopnemo-12b", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "thinkingmachines/inkling", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "thinkingmachines/inkling-2-mini", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "thinkingmachines/inkling-2-mini:tee", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "thinkingmachines/inkling-2-small", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "thinkingmachines/inkling-2-small:tee", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "thinkingmachines/inkling-small", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "tngtech/deepseek-r1t2-chimera", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "upstage/solar-mini-4-5", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "upstage/solar-pro4", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "upstage/solar-pro-4-contributor", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "writer/palmyra-x5", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "x-ai/grok-4.20", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "x-ai/grok-4.20-multi-agent", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "x-ai/grok-4.3", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "x-ai/grok-4.5", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "x-ai/grok-4.6", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "x-ai/grok-4.7", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "xiaomi/mimo-v2.6-flash", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "xiaomi/mimo-v2.6-flash-mopd", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "xiaomi/mimo-v2.6-pro", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "xiaomi/mimo-v2.6-pro-ultraspeed", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "z-ai/glm-4.5-air", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "z-ai/glm-4.6", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "z-ai/glm-4.6v", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "z-ai/glm-4.7", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "z-ai/glm-4.7-flash", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "z-ai/glm-5", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "z-ai/glm-5.1", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "z-ai/glm-5.1:tee", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "z-ai/glm-5.2", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "z-ai/glm-5.3", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "z-ai/glm-5.3:tee", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "z-ai/glm-5.3-flash", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "z-ai/glm-5.3-flash:tee", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "z-ai/glm-5.3-flashx", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "z-ai/glm-5.3-flashx-legal", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "z-ai/glm-5.3-prime", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "z-ai/glm-5.4", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "z-ai/glm-5v-turbo", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "deepseek/deepseek-v4.1-flash-1017:fast", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+{"id": "z-ai/glm-5.3-flash:cheap", "name": null, "pricing_fields": {}, "all_field_names": ["created", "id", "object", "owned_by"]}
+
+[GET /account]
+Schema only (values redacted):
+{
+  "account": {
+    "id": "<string>",
+    "name": "<string>",
+    "email": "NoneType",
+    "phone": "<string>",
+    "phoneVerified": "bool",
+    "createdAt": "<string>"
+  },
+  "credits": {
+    "balance": "float",
+    "totalUsed": "float",
+    "totalPurchased": "float"
+  },
+  "key": {
+    "id": "<string>",
+    "name": "<string>",
+    "maskedKey": "<string>",
+    "isActive": "bool",
+    "isExpired": "bool",
+    "canManageKeys": "bool",
+    "expiresAt": "NoneType",
+    "lastUsedAt": "<string>",
+    "createdAt": "<string>",
+    "updatedAt": "<string>",
+    "creditLimit": "NoneType",
+    "limitUsed": "float",
+    "creditLimitRemaining": "NoneType",
+    "limitResetAt": "NoneType",
+    "walletEnabled": "bool",
+    "creditBalance": "int",
+    "creditTotalFunded": "int",
+    "creditTotalUsed": "int",
+    "parentKeyId": "NoneType",
+    "subAccountId": "NoneType"
+  }
+}
+
+[GET /account/usage]
+Schema only (values redacted):
+{
+  "filters": {
+    "model": "NoneType",
+    "from": "NoneType",
+    "to": "NoneType",
+    "apiKeyId": "<string>",
+    "scope": "<string>"
+  },
+  "summary": {
+    "totalRequests": "int",
+    "successfulRequests": "int",
+    "failedRequests": "int",
+    "successRate": "float",
+    "totalInputTokens": "int",
+    "totalOutputTokens": "int",
+    "totalCredits": "float",
+    "byModel": {
+      "type": "list",
+      "length": 3,
+      "first_item_shape": {
+        "model": "str",
+        "provider": "str",
+        "requests": "int",
+        "inputTokens": "int",
+        "outputTokens": "int",
+        "credits": "float"
+      }
+    }
+  },
+  "history": {
+    "items": {
+      "type": "list",
+      "length": 19,
+      "first_item_shape": {
+        "id": "str",
+        "model": "str",
+        "provider": "str",
+        "requestType": "str",
+        "inputTokens": "int",
+        "outputTokens": "int",
+        "credits": "float",
+        "status": "str",
+        "createdAt": "str"
+      }
+    },
+    "total": "int",
+    "limit": "int",
+    "offset": "int",
+    "hasMore": "bool"
+  }
+}
+
+Diagnostic complete. No API key, balance value, usage record, or authorization header was printed.
