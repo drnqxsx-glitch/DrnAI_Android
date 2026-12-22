@@ -231,13 +231,21 @@ def kaya_cost_to_wallet_tenths(usage):
     return toman_to_wallet_tenths(apply_profit(cost_toman))
 
 
-def wallet_settle(user_id, reserved_tenths, final_tenths, kind, description):
-    """Adjust an existing reservation to actual cost without changing request counters."""
+def wallet_settle(user_id, reserved_tenths, final_tenths, kind, description, provider_usage=None):
+    """Atomically settle a reservation and claim its provider usage ID, if present."""
     reserved_tenths, final_tenths = int(reserved_tenths), int(final_tenths)
     delta = final_tenths - reserved_tenths
     shortfall = 0
     now = datetime.now(timezone.utc).isoformat()
     with db() as c:
+        if provider_usage:
+            site_id, credits, model = provider_usage
+            cur = c.execute(
+                "INSERT OR IGNORE INTO kaya_billed_ids(site_id,user_id,credits,model,created_at) VALUES(?,?,?,?,?)",
+                (str(site_id), user_id, float(credits), str(model), now),
+            )
+            if cur.rowcount != 1:
+                raise RuntimeError("Provider usage ID was already settled; duplicate wallet charge blocked.")
         if delta > 0:
             c.execute("INSERT OR IGNORE INTO wallets(user_id) VALUES(?)", (user_id,))
             cur = c.execute(
@@ -2114,8 +2122,10 @@ async def resolve_kaya_charge(user_id, model, usage, started_at, response_id=Non
         # authoritative cost can actually be settled. Otherwise a temporary
         # missing FX snapshot would permanently consume the usage ID.
         cost = kaya_actual_cost_toman(site[1])
-        if cost is not None and kaya_claim_site_id(site[0], user_id, site[1], model):
-            return toman_to_wallet_tenths(apply_profit(cost)), "site", f"site_credits={site[1]} id={site[0]} actual_cost_toman={cost:.6f}"
+        if cost is not None:
+            return (toman_to_wallet_tenths(apply_profit(cost)), "site",
+                    f"site_credits={site[1]} id={site[0]} actual_cost_toman={cost:.6f}",
+                    (site[0], site[1], model))
     inline_cost = None
     if isinstance(usage, dict):
         raw = usage.get("cost")
@@ -2128,8 +2138,8 @@ async def resolve_kaya_charge(user_id, model, usage, started_at, response_id=Non
         except (TypeError, ValueError):
             pass
     if inline_cost is not None:
-        return toman_to_wallet_tenths(apply_profit(inline_cost)), "usage.cost", f"actual_cost_toman={inline_cost:.6f}; site_match_failed={LAST_SITE_DEBUG}"
-    return None, "none", f"no_authoritative_cost; {LAST_SITE_DEBUG}"
+        return toman_to_wallet_tenths(apply_profit(inline_cost)), "usage.cost", f"actual_cost_toman={inline_cost:.6f}; site_match_failed={LAST_SITE_DEBUG}", None
+    return None, "none", f"no_authoritative_cost; {LAST_SITE_DEBUG}", None
 
 
 class _LazyLock:
@@ -2177,8 +2187,10 @@ async def resolve_kaya_image_charge(user_id, model, usage, before_total=None, st
     if site:
         # Keep the usage ID retryable until its real cost is convertible.
         cost = kaya_actual_cost_toman(site[1])
-        if cost is not None and kaya_claim_site_id(site[0], user_id, site[1], model):
-            return toman_to_wallet_tenths(apply_profit(cost)), "site", f"site_credits={site[1]} id={site[0]} actual_cost_toman={cost:.6f}"
+        if cost is not None:
+            return (toman_to_wallet_tenths(apply_profit(cost)), "site",
+                    f"site_credits={site[1]} id={site[0]} actual_cost_toman={cost:.6f}",
+                    (site[0], site[1], model))
     inline_cost = None
     if isinstance(usage, dict):
         raw = usage.get("cost")
@@ -2191,8 +2203,8 @@ async def resolve_kaya_image_charge(user_id, model, usage, before_total=None, st
         except (TypeError, ValueError):
             pass
     if inline_cost is not None:
-        return toman_to_wallet_tenths(apply_profit(inline_cost)), "usage.cost", f"actual_cost_toman={inline_cost:.6f}"
-    return None, "none", f"no_authoritative_image_cost; {LAST_SITE_DEBUG}"
+        return toman_to_wallet_tenths(apply_profit(inline_cost)), "usage.cost", f"actual_cost_toman={inline_cost:.6f}", None
+    return None, "none", f"no_authoritative_image_cost; {LAST_SITE_DEBUG}", None
 
 def _usage_with_id(data):
     u = dict(data.get("usage") or data.get("usage_metadata") or {})
@@ -3517,7 +3529,7 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 async with KAYA_PAID_LOCK:
                     image_started_at = datetime.now(timezone.utc)
                     image_data, image_usage = await kaya_image_generate(prompt, image_model)
-                    final_cost, img_src, img_note = await resolve_kaya_image_charge(
+                    final_cost, img_src, img_note, provider_usage_ref = await resolve_kaya_image_charge(
                         user_id, image_model, image_usage, started_at=image_started_at)
                 image_billed = False
                 if final_cost is None:
@@ -3527,7 +3539,7 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     await status_msg.edit_text(t(lang, "img_no_cost_info"))
                 else:
                     _, shortfall = wallet_settle(user_id, image_balance, final_cost, "image",
-                                  (t(lang, "img_settle_desc", model=image_model, src=img_src, tenths=final_cost, note=img_note) if lang == "en" else f"تسویه تصویر {image_model}; src={img_src}; wallet_tenths={final_cost}; {img_note}"))
+                                  (t(lang, "img_settle_desc", model=image_model, src=img_src, tenths=final_cost, note=img_note) if lang == "en" else f"تسویه تصویر {image_model}; src={img_src}; wallet_tenths={final_cost}; {img_note}"), provider_usage=provider_usage_ref)
                     effective_sale = max(0, final_cost - shortfall)
                     vip_daily_add(user_id, effective_sale)
                     record_paid_ledger(user_id, "image", image_model, img_src, effective_sale, f"{img_note}; shortfall={shortfall}")
@@ -3671,14 +3683,14 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
         history.append({"role": "assistant", "content": answer})
         trim_history(history)
         if paid_text_reserved:
-            actual_tenths, bill_src, bill_note = await resolve_kaya_charge(
+            actual_tenths, bill_src, bill_note, provider_usage_ref = await resolve_kaya_charge(
                 user_id, active_model, usage, req_started, usage.get("_response_id"))
             if actual_tenths is None:
                 wallet_refund(user_id, reserve_tenths, "text", "بازپرداخت متن؛ هزینه واقعی یا usage معتبر موجود نبود", refund_key=f"txt_nocost:{user_id}:{int(req_started.timestamp())}:{active_model}")
                 paid_text_reserved = False
                 raise RuntimeError("اطلاعات هزینه این پاسخ دریافت نشد؛ هزینه‌ای کسر نشد و رزرو آزاد شد.")
             _, shortfall = wallet_settle(user_id, reserve_tenths, actual_tenths, "text",
-                          f"تسویه هزینه متن {active_model}; src={bill_src}; wallet_tenths={actual_tenths}; {bill_note}")
+                          f"تسویه هزینه متن {active_model}; src={bill_src}; wallet_tenths={actual_tenths}; {bill_note}", provider_usage=provider_usage_ref)
             effective_sale = max(0, actual_tenths - shortfall)
             vip_daily_add(user_id, effective_sale)
             record_paid_ledger(user_id, "text", active_model, bill_src, effective_sale, f"{bill_note}; shortfall={shortfall}")
