@@ -1,6 +1,10 @@
 package com.drnai.app
 
 import android.os.Bundle
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -11,12 +15,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -125,9 +136,19 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
         model = m.optString("model_label", m.optString("model_id", "—"))
     }
 
+    suspend fun loadHistory() {
+        val result = api("/v1/history")
+        val rows = result.optJSONArray("messages") ?: JSONArray()
+        lines.clear()
+        for (i in 0 until rows.length()) {
+            val item = rows.optJSONObject(i) ?: continue
+            lines.add(ChatLine(item.optString("role"), item.optString("content")))
+        }
+    }
+
     LaunchedEffect(token) {
         if (token != null) {
-            try { refresh(); status = "اتصال برقرار است." }
+            try { refresh(); loadHistory(); status = "اتصال برقرار است." }
             catch (e: Exception) { status = e.message ?: "ارتباط با Backend برقرار نشد." }
         }
     }
@@ -137,7 +158,7 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                 Column {
                     Text("Drn AI", fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                    Text("Android • 3.7.7", color = Color(0xFF9BA7C4), fontSize = 12.sp)
+                    Text("نسخه 3.7.18", color = Color(0xFF9BA7C4), fontSize = 12.sp)
                 }
                 AssistChip(onClick = {
                     scope.launch { busy = true; try { refresh(); status = "به‌روزرسانی شد." } catch(e: Exception) { status = e.message ?: "خطا" }; busy = false }
@@ -172,9 +193,28 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                     }
                 }
             } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    StatCard("موجودی کیف پول", "$balance توکن", Modifier.weight(1f), Icons.Default.AccountBalanceWallet)
-                    StatCard("مدل فعال", model, Modifier.weight(1f), Icons.Default.Chat)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column {
+                        Text("سلام 👋", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                        Text("آماده‌ای شروع کنیم؟", color = Color(0xFF9BA7C4), fontSize = 13.sp)
+                    }
+                    Row {
+                        IconButton(onClick = {
+                            scope.launch {
+                                busy = true
+                                try { api("/v1/history", "DELETE"); lines.clear(); status = "گفت‌وگوی جدید آماده است." }
+                                catch (e: Exception) { status = e.message ?: "خطا" }
+                                busy = false
+                            }
+                        }) { Icon(Icons.Default.Add, "گفت‌وگوی جدید", tint = MaterialTheme.colorScheme.secondary) }
+                        IconButton(onClick = {
+                            scope.launch { busy = true; try { refresh(); loadHistory(); status = "به‌روزرسانی شد." } catch(e: Exception) { status = e.message ?: "خطا" }; busy = false }
+                        }) { Icon(Icons.Default.Refresh, "تازه‌سازی") }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    AssistChip(onClick = { tab = "chat" }, label = { Text(model, maxLines = 1) }, leadingIcon = { Icon(Icons.Default.AutoAwesome, null) })
+                    AssistChip(onClick = { tab = "wallet" }, label = { Text("$balance توکن") }, leadingIcon = { Icon(Icons.Default.AccountBalanceWallet, null) })
                 }
                 Spacer(Modifier.height(12.dp))
                 TabRow(selectedTabIndex = if (tab == "chat") 0 else 1, containerColor = Color.Transparent) {
@@ -183,49 +223,93 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                 }
                 Spacer(Modifier.height(10.dp))
                 if (tab == "chat") {
-                    LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyColumn(
+                        Modifier.weight(1f).fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        contentPadding = PaddingValues(vertical = 12.dp)
+                    ) {
+                        if (lines.isEmpty()) {
+                            item {
+                                Column(Modifier.fillMaxWidth().padding(top = 42.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Box(Modifier.size(64.dp).clip(RoundedCornerShape(22.dp)).background(Color(0xFF252B4A)), contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Default.AutoAwesome, null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(32.dp))
+                                    }
+                                    Text("چه کاری از دستم برمیاد؟", fontSize = 21.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                                    Text("سؤال بپرس، ایده‌پردازی کن، متن بنویس یا کدت رو بررسی کن.", color = Color(0xFF9BA7C4), textAlign = TextAlign.Center, fontSize = 13.sp)
+                                }
+                            }
+                        }
                         items(lines) { line ->
                             val mine = line.role == "user"
-                            Box(Modifier.fillMaxWidth(), contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
-                                Card(
-                                    modifier = Modifier.fillMaxWidth(0.92f),
-                                    colors = CardDefaults.cardColors(containerColor = if (mine) Color(0xFF28385A) else MaterialTheme.colorScheme.surface),
-                                    shape = RoundedCornerShape(16.dp)
-                                ) { Text(line.content, Modifier.padding(12.dp), lineHeight = 22.sp) }
+                            Column(Modifier.fillMaxWidth(), horizontalAlignment = if (mine) Alignment.End else Alignment.Start, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    if (!mine) Icon(Icons.Default.AutoAwesome, null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(16.dp))
+                                    Text(if (mine) "شما" else "Drn AI", color = Color(0xFF9BA7C4), fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                                }
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(if (mine) 0.88f else 1f),
+                                    color = if (mine) Color(0xFF28385A) else Color.Transparent,
+                                    shape = RoundedCornerShape(18.dp),
+                                    tonalElevation = if (mine) 1.dp else 0.dp
+                                ) { Text(line.content, Modifier.padding(horizontal = 14.dp, vertical = 12.dp), lineHeight = 23.sp, fontSize = 15.sp) }
+                                if (!mine) {
+                                    val context = LocalContext.current
+                                    TextButton(onClick = {
+                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        clipboard.setPrimaryClip(ClipData.newPlainText("Drn AI", line.content))
+                                        Toast.makeText(context, "متن کپی شد", Toast.LENGTH_SHORT).show()
+                                    }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                                        Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(14.dp))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text("کپی پاسخ", fontSize = 11.sp)
+                                    }
+                                }
+                            }
+                        }
+                        if (busy) {
+                            item {
+                                Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                                    Text("Drn AI در حال فکر کردن است...", color = Color(0xFF9BA7C4), fontSize = 12.sp)
+                                }
                             }
                         }
                     }
-                    OutlinedTextField(
-                        value = chatInput, onValueChange = { chatInput = it },
-                        modifier = Modifier.fillMaxWidth(), placeholder = { Text("پیامت را بنویس...") },
-                        maxLines = 4
-                    )
-                    Button(
-                        enabled = chatInput.isNotBlank() && !busy,
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = {
-                            val msg = chatInput.trim()
-                            chatInput = ""
-                            lines.add(ChatLine("user", msg))
-                            scope.launch {
-                                busy = true
-                                try {
-                                    val result = api("/v1/chat", "POST", JSONObject().put("message", msg))
-                                    lines.add(ChatLine("assistant", result.optString("answer")))
-                                    balance = api("/v1/wallet").optString("balance", balance)
-                                } catch (e: Exception) {
-                                    lines.add(ChatLine("assistant", "⚠️ ${e.message ?: "خطا"}"))
-                                }
-                                busy = false
-                            }
+                    Surface(Modifier.fillMaxWidth().navigationBarsPadding(), color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(24.dp), tonalElevation = 3.dp) {
+                        Row(Modifier.padding(8.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = chatInput, onValueChange = { chatInput = it },
+                                modifier = Modifier.weight(1f), placeholder = { Text("پیامت را بنویس...") },
+                                maxLines = 5, shape = RoundedCornerShape(18.dp)
+                            )
+                            IconButton(
+                                enabled = chatInput.isNotBlank() && !busy,
+                                onClick = {
+                                    val msg = chatInput.trim()
+                                    chatInput = ""
+                                    lines.add(ChatLine("user", msg))
+                                    scope.launch {
+                                        busy = true
+                                        try {
+                                            val result = api("/v1/chat", "POST", JSONObject().put("message", msg))
+                                            lines.add(ChatLine("assistant", result.optString("answer")))
+                                            balance = api("/v1/wallet").optString("balance", balance)
+                                        } catch (e: Exception) {
+                                            lines.add(ChatLine("assistant", "⚠️ ${e.message ?: "خطا"}"))
+                                        }
+                                        busy = false
+                                    }
+                                },
+                                modifier = Modifier.size(52.dp).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.primary)
+                            ) { Icon(Icons.Default.Send, "ارسال", tint = Color.White) }
                         }
-                    ) { Text(if (busy) "در حال پاسخ..." else "ارسال پیام") }
+                    }
                 } else {
                     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(20.dp)) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("کیف پول Drn AI", fontSize = 20.sp, fontWeight = FontWeight.Bold)
                             Text("موجودی: $balance توکن")
-                            Text("در این مرحله، مشاهده موجودی فعال است. پرداخت در نسخه بعدی رابط کاربری کامل می‌شود.", color = Color(0xFFB7C2DA))
+                            Text("خرید و مصرف توکن‌ها از همان حساب متصل به ربات تلگرام مدیریت می‌شود.", color = Color(0xFFB7C2DA))
                             Button(onClick = {
                                 scope.launch { busy = true; try { refresh(); status = "کیف پول به‌روزرسانی شد." } catch(e: Exception) { status = e.message ?: "خطا" }; busy = false }
                             }, modifier = Modifier.fillMaxWidth()) { Text("به‌روزرسانی موجودی") }
