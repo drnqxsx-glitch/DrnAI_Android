@@ -1,17 +1,19 @@
-# Drn AI Telegram Bot — 3.7.18 baseline / 4.2.0 development
+# Drn AI Telegram Bot — 4.2.0 Telegram bot
 
-The maintained Telegram bot source is `bot.py`. The current development branch is `development/4.2.0`; 4.2.0 is a target release and must not be treated as production-ready until the release checklist passes.
+The maintained deliverable is the Telegram bot only. The 4.2.0 updater does not install or configure the Android app/API.
 
 ## Termux installation / update
 
-Run from the existing project directory. Keep your current `.env` and SQLite database; never replace them with files from a source archive.
+Extract the release archive and run the Telegram-only updater:
 
 ```bash
-cd ~/telegram_ai_bot_v250
-cp bot.py "bot.py.backup_$(date +%Y%m%d_%H%M%S)"
-python -m pip install -r requirements.txt
-python -m py_compile bot.py
-python bot.py
+bash install_termux.sh
+```
+
+The updater validates source, backs up the current bot and SQLite database, updates only `bot.py`, installs bot requirements, and preserves `.env` and the live database. Roll back with the timestamp printed by the updater:
+
+```bash
+bash rollback_termux.sh YYYYMMDD_HHMMSS
 ```
 
 Required: `TELEGRAM_BOT_TOKEN` and `ADMIN_ID`. Provider API keys are optional and depend on enabled services.
@@ -54,4 +56,4 @@ Admin campaigns require an explicit confirmation before delivery. Feedback is li
 
 Conversation history is persisted per user/provider/conversation. `/newchat`, `/chats` and `/switchchat` manage separate conversations; `/reset` clears only the active conversation. The bot also includes specialized assistant presets, a feedback survey, support tickets with admin replies, and broadcast campaigns that require preview and explicit confirmation.
 
-The repository CI checks supported Python versions and builds the Android debug APK. A passing syntax/unit-test workflow is necessary but does not replace provider integration tests, payment sandbox tests, Android build verification, or a staged production rollout.
+CI checks supported Python versions, bot syntax, Termux updater scripts, wallet invariants and Telegram feature tests. Passing CI does not replace live provider and payment-gateway sandbox tests or staged rollout.
