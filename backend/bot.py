@@ -4161,6 +4161,8 @@ def _admin_stats_text(lang="fa"):
         month = c.execute("SELECT COUNT(*) FROM bot_users WHERE last_seen >= ?", (now - 30 * 86400,)).fetchone()[0]
         requests = c.execute("SELECT COUNT(*) FROM usage").fetchone()[0]
         pending_payments = c.execute("SELECT COUNT(*) FROM payment_requests WHERE status='review'").fetchone()[0]
+        open_tickets = c.execute("SELECT COUNT(*) FROM support_tickets WHERE status='open'").fetchone()[0]
+        feedback = c.execute("SELECT COUNT(*), ROUND(AVG(rating),2) FROM user_feedback").fetchone()
         rows = c.execute("""
             SELECT u.user_id, u.username, u.first_name, u.last_seen,
                    COUNT(x.id) AS requests
@@ -4190,6 +4192,8 @@ def _admin_stats_text(lang="fa"):
         f"🗓 {'Active 30d' if is_en else 'فعال در ۳۰ روز اخیر'}: {month}",
         f"📨 {'Total requests' if is_en else 'کل درخواست‌های ثبت‌شده'}: {requests}",
         f"💳 {'Pending payments' if is_en else 'پرداخت‌های در انتظار بررسی'}: {pending_payments}",
+        f"🎫 {'Open support tickets' if is_en else 'تیکت‌های باز پشتیبانی'}: {open_tickets}",
+        f"⭐ {'Feedback count / average' if is_en else 'تعداد بازخورد / میانگین امتیاز'}: {feedback[0]} / {feedback[1] or 0}",
         "",
         "👤 Recent users:" if is_en else "آخرین 👤 کاربران:",
     ]
