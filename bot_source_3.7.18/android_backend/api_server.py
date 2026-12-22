@@ -16,7 +16,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost", "http://127.0.0.1"],
     allow_credentials=False,
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "DELETE"],
     allow_headers=["Authorization", "Content-Type"],
 )
 
@@ -374,11 +374,13 @@ async def chat(req: ChatRequest, uid: int = Depends(current_user)):
     now = asyncio.get_running_loop().time()
     if now - _last_request.get(uid, 0) < 2.0:
         raise HTTPException(429, "برای ارسال پیام بعدی کمی صبر کنید.")
-    if bot.free_daily_left(uid, "text") <= 0 and uid != bot.ADMIN_ID:
-        raise HTTPException(429, "سهمیه رایگان امروز تمام شده است.")
-
     lock = _chat_locks.setdefault(uid, asyncio.Lock())
     async with lock:
+        quota_reservation = None
+        if uid != bot.ADMIN_ID:
+            quota_reservation = bot.free_usage_reserve(uid, "text")
+            if quota_reservation is None:
+                raise HTTPException(429, "سهمیه رایگان امروز تمام شده است.")
         with bot.db() as c:
             rows = c.execute(
                 "SELECT role,content FROM app_chat_messages WHERE user_id=? AND conversation_id=? ORDER BY id DESC LIMIT 12",
@@ -414,7 +416,9 @@ async def chat(req: ChatRequest, uid: int = Depends(current_user)):
                     (now_iso, prompt[:48], conversation_id, uid)
                 )
             bot.record_usage(uid, used_provider, used_model, "text", usage, "ok", detail="Android local app")
-            bot.free_usage_add(uid, "text")
+            if quota_reservation and not bot.free_usage_commit(quota_reservation):
+                raise RuntimeError("free quota reservation expired before commit")
+            quota_reservation = None
             return {
                 "answer": answer,
                 "model": bot.short_model_name(used_model),
@@ -423,6 +427,8 @@ async def chat(req: ChatRequest, uid: int = Depends(current_user)):
                 "conversation_id": conversation_id,
             }
         except Exception as exc:
+            if quota_reservation:
+                bot.free_usage_release(quota_reservation)
             bot.record_usage(uid, provider, model, "text", status="error", detail=f"Android app: {exc}")
             raise HTTPException(502, "سرویس هوش مصنوعی موقتاً در دسترس نیست؛ دوباره تلاش کنید.")
 
