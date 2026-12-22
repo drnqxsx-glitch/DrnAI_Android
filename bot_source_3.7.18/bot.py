@@ -119,13 +119,32 @@ PAID_WEB_SEARCH_QUERY_MODEL = os.getenv("PAID_WEB_SEARCH_QUERY_MODEL", "deepseek
 PROFIT_PERCENT = 25.0
 PROFIT_MODE = "margin"
 
+KAYA_PRICE_MAX_AGE_SECONDS = 24 * 60 * 60
+
+def _fresh_price_snapshot(timestamp):
+    """Only trust a fully successful price snapshot no older than 24 hours."""
+    try:
+        value = datetime.fromisoformat(str(timestamp).replace("Z", "+00:00"))
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        age = (datetime.now(timezone.utc) - value.astimezone(timezone.utc)).total_seconds()
+        return -300 <= age <= KAYA_PRICE_MAX_AGE_SECONDS
+    except (TypeError, ValueError, OverflowError):
+        return False
+
 def kaya_credit_toman_rate():
-    """Return only the latest verified KayaAI credit conversion; never use an estimated fallback."""
+    """Return FX only when it belongs to the latest successful, fresh catalog sync."""
     try:
         with db() as c:
-            row = c.execute("SELECT toman_per_credit FROM kaya_credit_fx WHERE id=1 AND status='ok'").fetchone()
-        if row and math.isfinite(float(row[0])) and 100.0 <= float(row[0]) <= 2000.0:
-            return float(row[0])
+            row = c.execute(
+                "SELECT f.toman_per_credit, f.synced_at FROM kaya_credit_fx f "
+                "JOIN kaya_price_sync s ON s.id=1 AND s.status='ok' AND s.synced_at=f.synced_at "
+                "WHERE f.id=1 AND f.status='ok'"
+            ).fetchone()
+        if row and _fresh_price_snapshot(row[1]):
+            rate = float(row[0])
+            if math.isfinite(rate) and 100.0 <= rate <= 2000.0:
+                return rate
     except Exception:
         pass
     return None
@@ -142,14 +161,17 @@ def toman_to_wallet_tenths(sale_toman: float) -> int:
     return int(math.ceil(sale_toman / (TOKEN_PRICE_RIAL / 100.0) - 1e-12))
 
 def kaya_model_rates(model):
-    """Return only a synchronized live KayaAI rate; missing/failed DB reads fail closed."""
+    """Return only a rate from the latest successful, fresh full catalog snapshot."""
     try:
         with db() as c:
             row = c.execute(
-                "SELECT input_toman_m, output_toman_m FROM kaya_model_rates WHERE model=?",
+                "SELECT r.input_toman_m, r.output_toman_m, r.synced_at "
+                "FROM kaya_model_rates r JOIN kaya_price_sync s "
+                "ON s.id=1 AND s.status='ok' AND s.synced_at=r.synced_at "
+                "WHERE r.model=?",
                 (model,),
             ).fetchone()
-        if not row:
+        if not row or not _fresh_price_snapshot(row[2]):
             return None
         input_rate, output_rate = float(row[0]), float(row[1])
         if (not math.isfinite(input_rate) or not math.isfinite(output_rate)
@@ -2152,9 +2174,10 @@ async def resolve_kaya_image_charge(user_id, model, usage, before_total=None, st
     response_id = usage.get("_response_id") if isinstance(usage, dict) else None
     site = await kaya_site_credits(model, started_at, response_id,
                                    request_type="image")
-    if site and kaya_claim_site_id(site[0], user_id, site[1], model):
+    if site:
+        # Keep the usage ID retryable until its real cost is convertible.
         cost = kaya_actual_cost_toman(site[1])
-        if cost is not None:
+        if cost is not None and kaya_claim_site_id(site[0], user_id, site[1], model):
             return toman_to_wallet_tenths(apply_profit(cost)), "site", f"site_credits={site[1]} id={site[0]} actual_cost_toman={cost:.6f}"
     inline_cost = None
     if isinstance(usage, dict):
@@ -3639,11 +3662,11 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
     web_hits = []
     messages_to_send = with_system_prompt(history, lang=lang)
     context.user_data["_bot_ws_override"] = context.application.bot_data.get("paid_web_search_enabled_override")
-    if mode == "text" and paid_text_reserved and provider == "kaya" and context.user_data.get("text_tier") == "paid" and should_use_paid_web_search(prompt, context.user_data):
-        web_hits = await perform_paid_web_search(prompt)
-        if web_hits:
-            messages_to_send = [messages_to_send[0], build_web_search_context_message(prompt, web_hits)] + messages_to_send[1:]
     try:
+        if mode == "text" and paid_text_reserved and provider == "kaya" and context.user_data.get("text_tier") == "paid" and should_use_paid_web_search(prompt, context.user_data):
+            web_hits = await perform_paid_web_search(prompt)
+            if web_hits:
+                messages_to_send = [messages_to_send[0], build_web_search_context_message(prompt, web_hits)] + messages_to_send[1:]
         answer, usage, model, response_headers, provider = await chat_with_failover(provider, messages_to_send, active_model, user_id, paid_max_tokens, not paid_text_reserved)
         history.append({"role": "assistant", "content": answer})
         trim_history(history)
