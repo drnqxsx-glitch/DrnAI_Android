@@ -31,7 +31,10 @@ Optional image vision is disabled by default. To enable it, set `VISION_MODELS` 
 - `/assistant` — choose coding, translation, writing, analysis or general assistant mode.
 - `/app_pair` — pair the Android client using a one-time code.
 - `/survey` — rate the bot and submit feedback.
+- `/vip` — view your VIP subscription status, expiry and daily spending cap.
 - `/support` (main-menu button) — submit a support ticket.
+- `/vip_grant USER_ID DAYS DAILY_LIMIT_TOKENS [PLAN]` — admin: activate/extend a VIP subscription with a daily spend cap.
+- `/vip_revoke USER_ID` — admin: revoke a VIP subscription.
 - `/tickets` — admin: list open support tickets.
 - `/ticket_reply ID TEXT` — admin: answer a ticket.
 - `/broadcast` — admin: prepare a campaign, preview it, then confirm delivery.
@@ -52,7 +55,7 @@ python -m py_compile bot.py
 python -m unittest discover -s tests -v
 ```
 
-Admin campaigns require an explicit confirmation before delivery. Feedback is limited to one rating per user per Tehran calendar day. Support tickets are stored in the shared SQLite database and can be answered from Telegram.
+Admin campaigns require an explicit confirmation before delivery. Feedback is limited to one rating per user per Tehran calendar day. Support tickets are stored in the shared SQLite database and can be answered from Telegram. VIP subscriptions are admin-granted/renewed/revoked, have explicit UTC expiry and per-user daily spend caps; each model request is still charged by actual provider usage from the wallet. Subscription activation is not automatic payment processing.
 
 Conversation history is persisted per user/provider/conversation. `/newchat`, `/chats` and `/switchchat` manage separate conversations; `/reset` clears only the active conversation. The bot also includes specialized assistant presets, a feedback survey, support tickets with admin replies, and broadcast campaigns that require preview and explicit confirmation.
 
