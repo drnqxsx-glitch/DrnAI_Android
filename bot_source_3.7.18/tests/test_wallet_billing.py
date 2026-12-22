@@ -114,6 +114,26 @@ class WalletSettlementTests(unittest.TestCase):
             ).fetchone()[0]
         self.assertEqual(count, 1)
 
+    def test_referral_flag_and_credit_are_atomic_and_one_time(self):
+        with bot.db() as conn:
+            conn.execute(
+                "INSERT INTO referrals(referred_user_id,referrer_user_id,rewarded,created_at) VALUES(303,404,0,?)",
+                (datetime.now(timezone.utc).isoformat(),),
+            )
+        first = bot.grant_referral_on_first_approval(303)
+        second = bot.grant_referral_on_first_approval(303)
+        self.assertEqual(first, 404)
+        self.assertIsNone(second)
+        with bot.db() as conn:
+            wallet = conn.execute(
+                "SELECT balance_tenths,purchased_tenths FROM wallets WHERE user_id=404"
+            ).fetchone()
+            transactions = conn.execute(
+                "SELECT COUNT(*) FROM wallet_transactions WHERE user_id=404 AND description LIKE '%303%'"
+            ).fetchone()[0]
+        self.assertEqual(tuple(wallet), (bot.REFERRAL_BONUS_TOKENS * 10, bot.REFERRAL_BONUS_TOKENS * 10))
+        self.assertEqual(transactions, 1)
+
 
 if __name__ == "__main__":
     unittest.main()
