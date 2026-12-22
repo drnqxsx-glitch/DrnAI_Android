@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 import bot
 
-app = FastAPI(title="Drn AI Local API", version="0.1.0")
+app = FastAPI(title="Drn AI Local API", version="3.8.0")
 # Native Android client calls loopback only. No wildcard network exposure is needed.
 app.add_middleware(
     CORSMiddleware,
@@ -87,12 +87,14 @@ async def current_user(authorization: Optional[str] = Header(default=None)) -> i
         row = c.execute("SELECT user_id FROM app_sessions WHERE token_hash=?", (token_hash,)).fetchone()
         if not row:
             raise HTTPException(401, "نشست منقضی یا نامعتبر است؛ دوباره اتصال را انجام دهید.")
-        c.execute("UPDATE app_sessions SET last_used_at=? WHERE token_hash=?", (now, token_hash))
+        cur = c.execute("UPDATE app_sessions SET last_used_at=? WHERE token_hash=?", (now, token_hash))
+        if cur.rowcount != 1:
+            raise HTTPException(401, "نشست نامعتبر است؛ دوباره اتصال را انجام دهید.")
     return int(row["user_id"])
 
 @app.get("/health")
 async def health():
-    return {"ok": True, "service": "Drn AI Local API", "version": "0.1.0", "bot_version": bot.BOT_VERSION}
+    return {"ok": True, "service": "Drn AI Local API", "version": "3.8.0", "bot_version": bot.BOT_VERSION}
 
 @app.post("/v1/auth/pair")
 async def pair(req: PairRequest):
@@ -101,6 +103,9 @@ async def pair(req: PairRequest):
     token = secrets.token_urlsafe(40)
     token_hash = digest(token)
     with bot.db() as c:
+        # Serialize redemption across API workers: one pairing code can create
+        # exactly one session, even when two requests arrive simultaneously.
+        c.execute("BEGIN IMMEDIATE")
         row = c.execute(
             "SELECT user_id, expires_at FROM app_pair_codes WHERE code_hash=?",
             (code_hash,)
@@ -111,11 +116,15 @@ async def pair(req: PairRequest):
             expires = datetime.fromisoformat(row["expires_at"])
         except Exception:
             expires = now - timedelta(seconds=1)
-        if expires < now:
+        if expires.tzinfo is None:
+            expires = expires.replace(tzinfo=timezone.utc)
+        if expires <= now:
             c.execute("DELETE FROM app_pair_codes WHERE code_hash=?", (code_hash,))
             raise HTTPException(400, "مهلت کد اتصال تمام شده است. در تلگرام /app_pair را دوباره بزنید.")
         uid = int(row["user_id"])
-        c.execute("DELETE FROM app_pair_codes WHERE code_hash=?", (code_hash,))
+        deleted = c.execute("DELETE FROM app_pair_codes WHERE code_hash=?", (code_hash,))
+        if deleted.rowcount != 1:
+            raise HTTPException(409, "این کد اتصال قبلاً استفاده شده است.")
         c.execute(
             "INSERT INTO app_sessions(token_hash,user_id,created_at,last_used_at) VALUES(?,?,?,?)",
             (token_hash, uid, now.isoformat(), now.isoformat())
@@ -131,7 +140,7 @@ async def me(uid: int = Depends(current_user)):
         "language": lang,
         "wallet_tokens": round(w["balance_tenths"] / 10, 1),
         "bot_version": bot.BOT_VERSION,
-        "app_api_version": "0.1.0",
+        "app_api_version": "3.8.0",
     }
 
 @app.get("/v1/wallet")
@@ -188,13 +197,17 @@ async def verify_invoice(invoice_id: int, uid: int = Depends(current_user)):
     if not ok:
         return {"ok": False, "status": req["status"], "message": str(err)[:300]}
     now_iso = utcnow().isoformat()
+    credited = False
     with bot.db() as c:
+        # The guarded state transition is the idempotency gate. Wallet credit
+        # and approval commit or roll back together.
         cur = c.execute(
             "UPDATE payment_requests SET status='approved', reference=?, reviewed_at=? "
-            "WHERE id=? AND user_id=? AND status!='approved'",
+            "WHERE id=? AND user_id=? AND status IN ('awaiting_payment','awaiting_reference','review')",
             (f"ZP:{ref_id}", now_iso, invoice_id, uid)
         )
         if cur.rowcount == 1:
+            credited = True
             tenths = int(req["tokens"]) * 10
             c.execute("INSERT OR IGNORE INTO wallets(user_id) VALUES(?)", (uid,))
             c.execute(
@@ -205,7 +218,8 @@ async def verify_invoice(invoice_id: int, uid: int = Depends(current_user)):
                 "INSERT INTO wallet_transactions(user_id,delta_tenths,kind,description,created_at) VALUES(?,?,?,?,?)",
                 (uid, tenths, "purchase", f"پرداخت خودکار اپلیکیشن #{invoice_id} (Ref:{ref_id})", now_iso)
             )
-    bot.grant_referral_on_first_approval(uid)
+    if credited:
+        bot.grant_referral_on_first_approval(uid)
     return {"ok": True, "status": "approved", "tokens": int(req["tokens"]), "reference": str(ref_id)}
 
 @app.get("/v1/conversations")
