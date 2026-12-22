@@ -1,0 +1,91 @@
+name: Drn AI Telegram 3.8.0
+
+on:
+  push:
+    branches: [v3.8-telegram-stable]
+    paths:
+      - "bot_source_3.7.18/**"
+      - ".github/workflows/drnai-telegram-stable.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "bot_source_3.7.18/**"
+      - ".github/workflows/drnai-telegram-stable.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+    defaults:
+      run:
+        working-directory: bot_source_3.7.18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install Telegram bot dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+      - name: Compile bot and regression tests
+        run: python -m compileall -q bot.py test_wallet_billing.py
+      - name: Run wallet and KayaAI billing regression tests
+        run: python -m unittest -v test_wallet_billing
+      - name: Validate shell scripts
+        run: bash -n start.sh upgrade_telegram_termux_v3.8.sh
+
+  package:
+    needs: tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Telegram-only source archive
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZIP_DEFLATED, ZipFile
+
+          root = Path("bot_source_3.7.18")
+          files = [
+              "bot.py",
+              "requirements.txt",
+              "start.sh",
+              ".env.example",
+              "README.md",
+              "V3.8_TELEGRAM_RELEASE_NOTES.md",
+              "upgrade_telegram_termux_v3.8.sh",
+              "test_wallet_billing.py",
+          ]
+          output = Path("dist/DrnAI_Telegram_3.8.0_SOURCE.zip")
+          output.parent.mkdir(parents=True, exist_ok=True)
+          with ZipFile(output, "w", ZIP_DEFLATED) as archive:
+              for name in files:
+                  path = root / name
+                  if not path.is_file():
+                      raise SystemExit(f"Required release file missing: {path}")
+                  archive.write(path, f"DrnAI_Telegram_3.8.0/{name}")
+          with ZipFile(output) as archive:
+              names = archive.namelist()
+              forbidden = (".env", ".sqlite", ".db", ".log", "backup")
+              bad = [name for name in names if any(token in name.lower() for token in forbidden)]
+              if bad:
+                  raise SystemExit(f"Forbidden file in release archive: {bad}")
+          print(f"Created {output}")
+          PY
+          sha256sum dist/DrnAI_Telegram_3.8.0_SOURCE.zip > dist/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DrnAI-Telegram-3.8.0-SOURCE
+          path: |
+            dist/DrnAI_Telegram_3.8.0_SOURCE.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
