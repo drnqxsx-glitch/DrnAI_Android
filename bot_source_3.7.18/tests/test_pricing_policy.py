@@ -117,5 +117,14 @@ class PricingPolicyTests(unittest.TestCase):
         import asyncio
         asyncio.run(run())
 
+
+    def test_paid_image_is_locked_without_verified_fx(self):
+        with patch.object(bot, "wallet_balance", return_value={"balance_tenths": 5000}), \
+             patch.object(bot, "kaya_credit_toman_rate", return_value=None):
+            unlocked, balance, minimum = bot._paid_image_unlock_status(987654)
+            self.assertFalse(unlocked)
+            self.assertEqual(balance, 5000)
+            self.assertGreater(minimum, balance)
+
 if __name__ == "__main__":
     unittest.main()
