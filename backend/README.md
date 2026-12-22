@@ -8,9 +8,9 @@ Keep the existing project root, `.env`, and SQLite database. Do not overwrite th
 
 ```bash
 cd ~/telegram_ai_bot_v250
-python -m pip install -r android_backend/requirements.txt
+python -m pip install -r backend/requirements.txt
 export DB_PATH="$PWD/bot_usage.sqlite3"
-cd android_backend
+cd backend
 uvicorn api_server:app --host 127.0.0.1 --port 8765
 ```
 
