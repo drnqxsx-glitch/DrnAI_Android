@@ -3527,11 +3527,11 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 else:
                     _, shortfall = wallet_settle(user_id, image_balance, final_cost, "image",
                                   (t(lang, "img_settle_desc", model=image_model, src=img_src, tenths=final_cost, note=img_note) if lang == "en" else f"تسویه تصویر {image_model}; src={img_src}; wallet_tenths={final_cost}; {img_note}"))
+                    image_reservation_open = False
                     effective_sale = max(0, final_cost - shortfall)
                     vip_daily_add(user_id, effective_sale)
                     record_paid_ledger(user_id, "image", image_model, img_src, effective_sale, f"{img_note}; shortfall={shortfall}")
                     image_billed = True
-                    image_reservation_open = False
                 if image_data.startswith(("http://", "https://")):
                     await update.message.reply_photo(photo=image_data, caption=(t(lang, "img_done_cap_short", model=short_model_name(image_model)) if lang == "en" else f"تصویر ✅ تولید شد\nمدل: {short_model_name(image_model)}"))
                 elif image_data.startswith("data:"):
@@ -3705,10 +3705,10 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 raise RuntimeError("اطلاعات هزینه این پاسخ دریافت نشد؛ هزینه‌ای کسر نشد و رزرو آزاد شد.")
             _, shortfall = wallet_settle(user_id, reserve_tenths, actual_tenths, "text",
                           f"تسویه هزینه متن {active_model}; src={bill_src}; wallet_tenths={actual_tenths}; {bill_note}")
+            paid_text_reserved = False
             effective_sale = max(0, actual_tenths - shortfall)
             vip_daily_add(user_id, effective_sale)
             record_paid_ledger(user_id, "text", active_model, bill_src, effective_sale, f"{bill_note}; shortfall={shortfall}")
-            paid_text_reserved = False
             if paid_lock_held:
                 KAYA_PAID_LOCK.release()
                 paid_lock_held = False
