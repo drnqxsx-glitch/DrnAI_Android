@@ -11,6 +11,7 @@ Implemented in the first stabilization tranche:
 - Automated Python 3.11/3.13 CI, backend import checks, wallet integrity tests, and Android debug APK build.
 - Android app: chat, free model catalog/selection, free AI Horde image generation, wallet invoice creation and server-side verification, support tickets, chat history and session revocation.
 - Telegram bot: user feedback survey, admin broadcast campaigns with preview/confirmation, persistent support tickets and admin replies; admin analytics include feedback and open-ticket counts.
+- Telegram bot: persistent per-user/per-provider conversation history, coding/translation/writing/analysis assistant presets, PDF/text document analysis, and opt-in image vision with an explicit provider/model allow-list.
 - Android API: free text-model selection, image generation, invoice verification, ticket creation/listing, admin-only ticket triage.
 - Removed tracked local virtual environment, runtime log and redundant source backup files from the development branch.
 
@@ -19,7 +20,7 @@ Still required before calling this 4.2.0:
 - Provider/network resilience and callback regression tests.
 - End-to-end Android auth, invoice, API and session tests.
 - Android build, app/API version alignment and release signing.
-- Complete document/PDF and image-vision workflows, richer conversation memory and prebuilt assistants.
+- Verify vision integration against real image-capable provider models configured in `VISION_MODELS`; verify PDF extraction against representative real-world documents.
 - VIP subscription lifecycle and safe cross-process wallet settlement before enabling paid app models/images.
 - End-to-end payment sandbox, concurrency, migration and provider outage tests; production signing and staged rollout.
 - Tested Termux update/rollback installer and final release artifacts.
