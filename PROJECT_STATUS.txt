@@ -11,7 +11,7 @@ Telegram bot capabilities in the current source:
 - PDF/text/Markdown/CSV/JSON/LOG document extraction and analysis.
 - Optional image vision with explicit provider/model allow-list; disabled unless configured and verified.
 - Optional web search with source URLs and admin-controlled enable/disable.
-- Wallet, manual payment review and optional Zarinpal gateway, promo codes, referrals, VIP daily quotas, usage ledger, actual-cost-based billing and failed-request refunds.
+- Wallet, manual payment review and optional Zarinpal gateway, promo codes, referrals, admin-managed VIP subscriptions (grant/extend/revoke, UTC expiry and per-user daily spend caps), usage ledger, actual-cost-based billing and failed-request refunds.
 - Idempotent wallet credits, promo/referral rewards and settlements; SQLite WAL, consistent backups and scheduled maintenance.
 - Admin user activity, usage, payment, profit, reconciliation, ledger, health and daily reports.
 - Support tickets and admin replies, one-rating-per-user/day feedback, and broadcast campaigns with preview/explicit confirmation.
