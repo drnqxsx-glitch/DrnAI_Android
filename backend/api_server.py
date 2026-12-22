@@ -37,6 +37,18 @@ with bot.db() as _conn:
         updated_at TEXT NOT NULL
     )""")
     _conn.execute("CREATE INDEX IF NOT EXISTS idx_support_tickets_user ON support_tickets(user_id, id)")
+    _conn.execute("""CREATE TABLE IF NOT EXISTS app_conversations (
+        user_id INTEGER NOT NULL,
+        conversation_id TEXT NOT NULL,
+        title TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY(user_id, conversation_id)
+    )""")
+    _columns = {row[1] for row in _conn.execute("PRAGMA table_info(app_chat_messages)").fetchall()}
+    if "conversation_id" not in _columns:
+        _conn.execute("ALTER TABLE app_chat_messages ADD COLUMN conversation_id TEXT NOT NULL DEFAULT 'default'")
+    _conn.execute("CREATE INDEX IF NOT EXISTS idx_app_chat_conversation ON app_chat_messages(user_id, conversation_id, id)")
 
 def utcnow():
     return datetime.now(timezone.utc)
@@ -49,6 +61,10 @@ class PairRequest(BaseModel):
 
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=12000)
+    conversation_id: str = Field(default="default", min_length=1, max_length=40, pattern="^[A-Za-z0-9_-]+$")
+
+class ConversationCreateRequest(BaseModel):
+    title: str = Field(default="گفت‌وگوی جدید", min_length=1, max_length=80)
 
 class ModelSelectionRequest(BaseModel):
     provider: str = Field(min_length=1, max_length=40)
@@ -280,6 +296,7 @@ _last_request = {}
 @app.post("/v1/chat")
 async def chat(req: ChatRequest, uid: int = Depends(current_user)):
     prompt = req.message.strip()
+    conversation_id = req.conversation_id
     if not prompt:
         raise HTTPException(400, "پیام خالی است.")
     provider = bot.selected_provider(uid)
@@ -304,9 +321,19 @@ async def chat(req: ChatRequest, uid: int = Depends(current_user)):
             raise HTTPException(429, "سهمیه رایگان امروز تمام شده است.")
         _last_request[uid] = now
         with bot.db() as c:
+            c.execute(
+                "INSERT OR IGNORE INTO app_conversations(user_id,conversation_id,title,created_at,updated_at) VALUES(?,?,?,?,?)",
+                (uid, "default", "گفت‌وگوی اصلی", utcnow().isoformat(), utcnow().isoformat()),
+            )
+            conversation = c.execute(
+                "SELECT 1 FROM app_conversations WHERE user_id=? AND conversation_id=?",
+                (uid, conversation_id),
+            ).fetchone()
+            if not conversation:
+                raise HTTPException(404, "گفت‌وگوی انتخاب‌شده پیدا نشد.")
             rows = c.execute(
-                "SELECT role,content FROM app_chat_messages WHERE user_id=? ORDER BY id DESC LIMIT 12",
-                (uid,)
+                "SELECT role,content FROM app_chat_messages WHERE user_id=? AND conversation_id=? ORDER BY id DESC LIMIT 12",
+                (uid, conversation_id)
             ).fetchall()
         history = [{"role": r["role"], "content": r["content"]} for r in reversed(rows)]
         history.append({"role": "user", "content": prompt})
@@ -319,17 +346,17 @@ async def chat(req: ChatRequest, uid: int = Depends(current_user)):
             now_iso = utcnow().isoformat()
             with bot.db() as c:
                 c.execute(
-                    "INSERT INTO app_chat_messages(user_id,role,content,created_at) VALUES(?,?,?,?)",
-                    (uid, "user", prompt, now_iso)
+                    "INSERT INTO app_chat_messages(user_id,role,content,created_at,conversation_id) VALUES(?,?,?,?,?)",
+                    (uid, "user", prompt, now_iso, conversation_id)
                 )
                 c.execute(
-                    "INSERT INTO app_chat_messages(user_id,role,content,created_at) VALUES(?,?,?,?)",
-                    (uid, "assistant", answer, now_iso)
+                    "INSERT INTO app_chat_messages(user_id,role,content,created_at,conversation_id) VALUES(?,?,?,?,?)",
+                    (uid, "assistant", answer, now_iso, conversation_id)
                 )
                 c.execute(
-                    "DELETE FROM app_chat_messages WHERE user_id=? AND id NOT IN "
-                    "(SELECT id FROM app_chat_messages WHERE user_id=? ORDER BY id DESC LIMIT 40)",
-                    (uid, uid)
+                    "DELETE FROM app_chat_messages WHERE user_id=? AND conversation_id=? AND id NOT IN "
+                    "(SELECT id FROM app_chat_messages WHERE user_id=? AND conversation_id=? ORDER BY id DESC LIMIT 40)",
+                    (uid, conversation_id, uid, conversation_id)
                 )
             bot.record_usage(uid, used_provider, used_model, "text", usage, "ok", detail="Android local app")
             bot.free_usage_add(uid, "text")
@@ -377,12 +404,57 @@ async def generate_image(req: ImageRequest, uid: int = Depends(current_user)):
             bot.record_usage(uid, "horde", model or "auto-top-7", "image", status="error", detail=f"Android app: {exc}")
             raise HTTPException(502, str(exc)[:1000])
 
+@app.get("/v1/conversations")
+async def conversations(uid: int = Depends(current_user)):
+    with bot.db() as c:
+        c.execute(
+            "INSERT OR IGNORE INTO app_conversations(user_id,conversation_id,title,created_at,updated_at) VALUES(?,?,?,?,?)",
+            (uid, "default", "گفت‌وگوی اصلی", utcnow().isoformat(), utcnow().isoformat()),
+        )
+        rows = c.execute(
+            "SELECT c.conversation_id,c.title,c.created_at,c.updated_at,COUNT(m.id) AS message_count "
+            "FROM app_conversations c LEFT JOIN app_chat_messages m ON m.user_id=c.user_id AND m.conversation_id=c.conversation_id "
+            "WHERE c.user_id=? GROUP BY c.user_id,c.conversation_id ORDER BY c.updated_at DESC",
+            (uid,),
+        ).fetchall()
+    return {"conversations": [dict(row) for row in rows]}
+
+@app.post("/v1/conversations")
+async def create_conversation(req: ConversationCreateRequest, uid: int = Depends(current_user)):
+    now = utcnow().isoformat()
+    conversation_id = secrets.token_hex(5)
+    with bot.db() as c:
+        c.execute(
+            "INSERT INTO app_conversations(user_id,conversation_id,title,created_at,updated_at) VALUES(?,?,?,?,?)",
+            (uid, conversation_id, req.title.strip(), now, now),
+        )
+    return {"ok": True, "conversation_id": conversation_id, "title": req.title.strip()}
+
+@app.delete("/v1/conversations/{conversation_id}")
+async def delete_conversation(conversation_id: str, uid: int = Depends(current_user)):
+    if conversation_id == "default":
+        raise HTTPException(400, "گفت‌وگوی اصلی قابل حذف نیست.")
+    with bot.db() as c:
+        cur = c.execute(
+            "DELETE FROM app_conversations WHERE user_id=? AND conversation_id=?",
+            (uid, conversation_id),
+        )
+        if cur.rowcount != 1:
+            raise HTTPException(404, "گفت‌وگو پیدا نشد.")
+        c.execute(
+            "DELETE FROM app_chat_messages WHERE user_id=? AND conversation_id=?",
+            (uid, conversation_id),
+        )
+    return {"ok": True}
+
 @app.get("/v1/history")
-async def history(uid: int = Depends(current_user)):
+async def history(conversation_id: str = "default", uid: int = Depends(current_user)):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", conversation_id):
+        raise HTTPException(400, "شناسه گفت‌وگو نامعتبر است.")
     with bot.db() as c:
         rows = c.execute(
-            "SELECT role,content,created_at FROM app_chat_messages WHERE user_id=? ORDER BY id DESC LIMIT 40",
-            (uid,)
+            "SELECT role,content,created_at FROM app_chat_messages WHERE user_id=? AND conversation_id=? ORDER BY id DESC LIMIT 40",
+            (uid, conversation_id)
         ).fetchall()
     return {"messages": [
         {"role": r["role"], "content": r["content"], "created_at": r["created_at"]}
@@ -390,9 +462,11 @@ async def history(uid: int = Depends(current_user)):
     ]}
 
 @app.delete("/v1/history")
-async def clear_history(uid: int = Depends(current_user)):
+async def clear_history(conversation_id: str = "default", uid: int = Depends(current_user)):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", conversation_id):
+        raise HTTPException(400, "شناسه گفت‌وگو نامعتبر است.")
     with bot.db() as c:
-        c.execute("DELETE FROM app_chat_messages WHERE user_id=?", (uid,))
+        c.execute("DELETE FROM app_chat_messages WHERE user_id=? AND conversation_id=?", (uid, conversation_id))
     return {"ok": True}
 
 @app.get("/v1/support")
