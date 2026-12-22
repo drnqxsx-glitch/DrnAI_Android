@@ -42,6 +42,6 @@ The Android backend supports pairing/session revocation and expiry, account and 
 - `POST /v1/chat`, `GET /v1/history?conversation_id=...`, `DELETE /v1/history?conversation_id=...`
 - `POST /v1/images` (free AI Horde only)
 - `GET /v1/support`, `POST /v1/support`
-- `GET /v1/admin/support`, `POST /v1/admin/support/reply` (admin only)
+- `GET /v1/admin/overview`, `GET /v1/admin/support`, `POST /v1/admin/support/reply` (admin only)
 
-The Android app includes chat, multiple conversations, free model selection, free image generation, wallet invoice creation/verification, and support ticket submission/tracking. Payment approval is never inferred from returning from the gateway: the server verifies the invoice with the payment provider.
+The Android app includes chat, multiple conversations, free model selection, free image generation, wallet invoice creation/verification, support ticket submission/tracking, and an admin analytics dashboard. Payment approval is never inferred from returning from the gateway: the server verifies the invoice with the payment provider.
