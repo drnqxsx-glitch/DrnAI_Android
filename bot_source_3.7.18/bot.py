@@ -220,13 +220,22 @@ def kaya_cost_to_wallet_tenths(usage):
     return toman_to_wallet_tenths(apply_profit(cost * kaya_credit_toman_rate()))
 
 
-def wallet_settle(user_id, reserved_tenths, final_tenths, kind, description):
-    """Adjust an existing reservation to actual cost without changing request counters."""
+def wallet_settle(user_id, reserved_tenths, final_tenths, kind, description, settlement_key=None):
+    """Atomically settle one reservation; an optional key makes retries idempotent."""
     reserved_tenths, final_tenths = int(reserved_tenths), int(final_tenths)
+    if reserved_tenths < 0 or final_tenths < 0:
+        raise ValueError("wallet settlement amounts cannot be negative")
     delta = final_tenths - reserved_tenths
     shortfall = 0
     now = datetime.now(timezone.utc).isoformat()
     with db() as c:
+        if settlement_key:
+            cur = c.execute(
+                "INSERT OR IGNORE INTO wallet_settlements(settlement_key,user_id,created_at) VALUES(?,?,?)",
+                (str(settlement_key), int(user_id), now),
+            )
+            if cur.rowcount != 1:
+                return False, 0
         if delta > 0:
             c.execute("INSERT OR IGNORE INTO wallets(user_id) VALUES(?)", (user_id,))
             cur = c.execute(
@@ -444,6 +453,11 @@ def init_db():
             refund_key TEXT PRIMARY KEY,
             user_id INTEGER NOT NULL,
             tenths INTEGER NOT NULL,
+            created_at TEXT NOT NULL
+        )""")
+        c.execute("""CREATE TABLE IF NOT EXISTS wallet_settlements (
+            settlement_key TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL,
             created_at TEXT NOT NULL
         )""")
         c.execute("CREATE INDEX IF NOT EXISTS idx_payment_status_created ON payment_requests(status, created_at)")
@@ -3493,13 +3507,14 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         user_id, image_model, image_usage, started_at=image_started_at)
                 image_billed = False
                 if final_cost is None:
-                    wallet_refund(user_id, image_balance, "image", t(lang, "img_refund_nocost") if lang == "en" else "بازپرداخت تصویر؛ هزینه واقعی معتبر در پاسخ KayaAI موجود نبود", refund_key=f"img_nocost:{user_id}:{int(time.time())}:{image_model}")
+                    wallet_refund(user_id, image_balance, "image", t(lang, "img_refund_nocost") if lang == "en" else "بازپرداخت تصویر؛ هزینه واقعی معتبر در پاسخ KayaAI موجود نبود", refund_key=f"img_nocost:{user_id}:{image_started_at.isoformat()}:{image_model}")
                     image_reservation_open = False
                     final_cost = 0
                     await status_msg.edit_text(t(lang, "img_no_cost_info"))
                 else:
                     _, shortfall = wallet_settle(user_id, image_balance, final_cost, "image",
-                                  (t(lang, "img_settle_desc", model=image_model, src=img_src, tenths=final_cost, note=img_note) if lang == "en" else f"تسویه تصویر {image_model}; src={img_src}; wallet_tenths={final_cost}; {img_note}"))
+                                  (t(lang, "img_settle_desc", model=image_model, src=img_src, tenths=final_cost, note=img_note) if lang == "en" else f"تسویه تصویر {image_model}; src={img_src}; wallet_tenths={final_cost}; {img_note}"),
+                                  settlement_key=f"img_settle:{user_id}:{image_started_at.isoformat()}:{image_model}")
                     effective_sale = max(0, final_cost - shortfall)
                     vip_daily_add(user_id, effective_sale)
                     record_paid_ledger(user_id, "image", image_model, img_src, effective_sale, f"{img_note}; shortfall={shortfall}")
@@ -3524,7 +3539,7 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     await update.message.reply_text(t(lang, "cost_img_footer", cost=fmt_tokens(final_cost / 10), bal=fmt_tokens(bal / 10)))
             except Exception as e:
                 if image_reservation_open:
-                    wallet_refund(user_id, image_balance, "image", t(lang, "img_refund_err") if lang == "en" else "بازپرداخت تصویر ناموفق KayaAI", refund_key=f"img_err:{user_id}:{int(time.time())}:{image_model}")
+                    wallet_refund(user_id, image_balance, "image", t(lang, "img_refund_err") if lang == "en" else "بازپرداخت تصویر ناموفق KayaAI", refund_key=f"img_err:{user_id}:{image_started_at.isoformat()}:{image_model}")
                 record_usage(user_id, "kaya", image_model, "image", status="error", detail=str(e))
                 await status_msg.edit_text(t(lang, "img_err_refund", err=str(e)[:1400]))
             return
@@ -3646,11 +3661,12 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
             actual_tenths, bill_src, bill_note = await resolve_kaya_charge(
                 user_id, active_model, usage, req_started, usage.get("_response_id"))
             if actual_tenths is None:
-                wallet_refund(user_id, reserve_tenths, "text", "بازپرداخت متن؛ هزینه واقعی یا usage معتبر موجود نبود", refund_key=f"txt_nocost:{user_id}:{int(req_started.timestamp())}:{active_model}")
+                wallet_refund(user_id, reserve_tenths, "text", "بازپرداخت متن؛ هزینه واقعی یا usage معتبر موجود نبود", refund_key=f"txt_nocost:{user_id}:{req_started.isoformat()}:{active_model}")
                 paid_text_reserved = False
                 raise RuntimeError("اطلاعات هزینه این پاسخ دریافت نشد؛ هزینه‌ای کسر نشد و رزرو آزاد شد.")
             _, shortfall = wallet_settle(user_id, reserve_tenths, actual_tenths, "text",
-                          f"تسویه هزینه متن {active_model}; src={bill_src}; wallet_tenths={actual_tenths}; {bill_note}")
+                          f"تسویه هزینه متن {active_model}; src={bill_src}; wallet_tenths={actual_tenths}; {bill_note}",
+                          settlement_key=f"text_settle:{user_id}:{req_started.isoformat()}:{active_model}")
             effective_sale = max(0, actual_tenths - shortfall)
             vip_daily_add(user_id, effective_sale)
             record_paid_ledger(user_id, "text", active_model, bill_src, effective_sale, f"{bill_note}; shortfall={shortfall}")
@@ -3693,7 +3709,7 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
             free_usage_add(user_id, "text")
     except Exception as e:
         if paid_text_reserved:
-            wallet_refund(user_id, reserve_tenths, "text", "بازپرداخت پیام متنی ناموفق KayaAI", refund_key=f"txt_err:{user_id}:{int(req_started.timestamp())}:{active_model}")
+            wallet_refund(user_id, reserve_tenths, "text", "بازپرداخت پیام متنی ناموفق KayaAI", refund_key=f"txt_err:{user_id}:{req_started.isoformat()}:{active_model}")
         # Remove the failed user turn so it does not poison future context.
         if history and history[-1].get("role") == "user":
             history.pop()
