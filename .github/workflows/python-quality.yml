@@ -1,3 +1,4 @@
+# Also validates the Android local API and the synchronized Telegram bot core.
 name: Drn AI quality checks
 
 on:
