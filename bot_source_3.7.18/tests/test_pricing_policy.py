@@ -2,7 +2,7 @@ import os
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import patch, AsyncMock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -69,6 +69,29 @@ class PricingPolicyTests(unittest.TestCase):
     def test_missing_usage_cost_is_not_billable(self):
         self.assertIsNone(bot.kaya_cost_to_wallet_tenths({"prompt_tokens": 10}))
 
+
+    def test_usage_id_is_not_claimed_when_fx_is_unavailable(self):
+        async def run():
+            with patch.object(bot, "kaya_site_credits", new=AsyncMock(return_value=("site-1", 2.0))), \
+                 patch.object(bot, "kaya_actual_cost_toman", return_value=None), \
+                 patch.object(bot, "kaya_claim_site_id") as claim:
+                result = await bot.resolve_kaya_charge(7, "vendor/model", {}, bot.datetime.now(bot.timezone.utc))
+                self.assertIsNone(result[0])
+                claim.assert_not_called()
+        import asyncio
+        asyncio.run(run())
+
+    def test_usage_id_is_claimed_only_after_valid_cost_conversion(self):
+        async def run():
+            with patch.object(bot, "kaya_site_credits", new=AsyncMock(return_value=("site-2", 2.0))), \
+                 patch.object(bot, "kaya_actual_cost_toman", return_value=100.0), \
+                 patch.object(bot, "kaya_claim_site_id", return_value=True):
+                amount, source, detail = await bot.resolve_kaya_charge(7, "vendor/model", {}, bot.datetime.now(bot.timezone.utc))
+                self.assertGreater(amount, 0)
+                self.assertEqual(source, "site")
+                self.assertIn("site-2", detail)
+        import asyncio
+        asyncio.run(run())
 
 if __name__ == "__main__":
     unittest.main()
