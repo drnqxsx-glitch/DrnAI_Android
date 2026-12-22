@@ -2412,20 +2412,25 @@ async def ticket_reply_command(update: Update, context: ContextTypes.DEFAULT_TYP
         return
     ticket_id = int(context.args[0])
     reply = " ".join(context.args[1:]).strip()
+    if not reply:
+        await update.effective_message.reply_text("متن پاسخ خالی است.")
+        return
     with db() as c:
         row = c.execute("SELECT user_id FROM support_tickets WHERE id=?", (ticket_id,)).fetchone()
-        if not row:
-            await update.effective_message.reply_text("تیکت پیدا نشد.")
-            return
+    if not row:
+        await update.effective_message.reply_text("تیکت پیدا نشد.")
+        return
+    try:
+        await context.bot.send_message(int(row["user_id"]), f"پاسخ پشتیبانی به تیکت #{ticket_id}:\\n{reply[:3500]}")
+    except Exception as exc:
+        await update.effective_message.reply_text(f"ارسال پاسخ ناموفق بود؛ تیکت همچنان باز است: {str(exc)[:300]}")
+        return
+    with db() as c:
         c.execute(
             "UPDATE support_tickets SET admin_reply=?,status='answered',updated_at=? WHERE id=?",
             (reply[:4000], datetime.now(timezone.utc).isoformat(), ticket_id),
         )
-    try:
-        await context.bot.send_message(int(row["user_id"]), f"پاسخ پشتیبانی به تیکت #{ticket_id}:\\n{reply[:3500]}")
-        await update.effective_message.reply_text(f"پاسخ تیکت #{ticket_id} ارسال شد.")
-    except Exception as exc:
-        await update.effective_message.reply_text(f"پاسخ ثبت شد اما ارسال به کاربر ناموفق بود: {str(exc)[:300]}")
+    await update.effective_message.reply_text(f"پاسخ تیکت #{ticket_id} ارسال و ثبت شد.")
 
 async def broadcast_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ADMIN_ID:
@@ -4691,7 +4696,7 @@ def terms_text(lang="fa"):
             "Telegram ID/username, usage stats, and wallet transactions are kept for support and auditing. "
             f"Free image prompts are retained up to {PROMPT_KEEP_DAYS} days.\n\n"
             "🔹 <b>Chat Privacy</b>\n"
-            "Chat history is kept in memory only and cleared with /reset or restart. Do not send passwords or sensitive data.\n\n"
+            "Conversation history is stored in the local SQLite database, separated by Telegram user and conversation. Use /reset to clear the active conversation or contact support for data deletion. Do not send passwords or sensitive data.\n\n"
             "🔹 <b>Acceptable Use</b>\n"
             "Abuse or illegal activity may result in account suspension.\n\n"
             f"💬 <b>Support:</b> {SUPPORT_CONTACT}"
@@ -4705,7 +4710,7 @@ def terms_text(lang="fa"):
         "شناسه و نام کاربری تلگرام، آمار مصرف، موجودی و تراکنش‌های کیف پول برای پشتیبانی و حسابرسی نگهداری می‌شوند. "
         f"متن درخواست تصویر رایگان حداکثر {PROMPT_KEEP_DAYS} روز ذخیره می‌شود.\n\n"
         "<b>حریم 🔹 خصوصی گفت‌وگوها</b>\n"
-        "تاریخچه چت فقط در حافظه موقت نگهداری می‌شود و با /reset یا ری‌استارت پاک می‌گردد. از ارسال رمز عبور، کارت بانکی یا اطلاعات حساس خودداری کن.\n\n"
+        "تاریخچه گفت‌وگو در دیتابیس محلی SQLite ذخیره می‌شود و بر اساس شناسه کاربر و گفت‌وگو جداست. دستور /reset گفت‌وگوی فعال را پاک می‌کند؛ برای درخواست حذف سایر داده‌ها با پشتیبانی تماس بگیر. از ارسال رمز عبور، اطلاعات کارت بانکی یا داده حساس خودداری کن.\n\n"
         "<b>شرایط 🔹 استفاده</b>\n"
         "سوءاستفاده یا فعالیت غیرقانونی منجر به مسدود شدن حساب می‌شود.\n\n"
         f"<b>پشتیبانی 💬 و فروش:</b> {SUPPORT_CONTACT}"
