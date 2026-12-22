@@ -5244,9 +5244,9 @@ async def health_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"• Gateway: <b>{gw_state}</b> ({AUTO_GATEWAY_PROVIDER} / {sb_state})\n"
         f"• Payments: review={pending_rev}, awaiting={awaiting_pay}\n"
         f"• Negative wallets: <b>{neg_wallets}</b>\n"
-        f"• Backups: age={int(newest_backup_age() or 0)}s",
+        f"• Backups: age={int(newest_backup_age() or 0)}s\\n"
         "• Provider health (last 24h):"
-    ]
+    )
     if provider_rows:
         for row in provider_rows:
             total = int(row["total"] or 0)
