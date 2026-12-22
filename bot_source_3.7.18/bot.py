@@ -508,6 +508,13 @@ def init_db():
             role TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL
         )""")
         c.execute("CREATE INDEX IF NOT EXISTS idx_app_chat_user_id ON app_chat_messages(user_id, id)")
+        c.execute("""CREATE TABLE IF NOT EXISTS support_tickets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,
+            subject TEXT NOT NULL, message TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'open', admin_reply TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        )""")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_support_tickets_user ON support_tickets(user_id, id)")
         c.execute("""CREATE TABLE IF NOT EXISTS user_feedback (
             user_id INTEGER NOT NULL, day TEXT NOT NULL, rating INTEGER NOT NULL,
             created_at TEXT NOT NULL, PRIMARY KEY(user_id, day)
@@ -2279,6 +2286,47 @@ async def survey_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         ]]),
     )
 
+async def tickets_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ADMIN_ID:
+        await update.effective_message.reply_text(t(get_user_lang(update.effective_user.id, context), "admin_denied"))
+        return
+    with db() as c:
+        rows = c.execute(
+            "SELECT id,user_id,subject,message,created_at FROM support_tickets WHERE status='open' ORDER BY id ASC LIMIT 30"
+        ).fetchall()
+    if not rows:
+        await update.effective_message.reply_text("تیکت باز وجود ندارد.")
+        return
+    lines = ["🎫 تیکت‌های باز:"]
+    for row in rows:
+        lines.append(f"#{row['id']} · user={row['user_id']} · {html_escape(row['subject'])}\\n{html_escape(row['message'][:700])}")
+    lines.append("\\nبرای پاسخ: /ticket_reply ID متن پاسخ")
+    await update.effective_message.reply_text("\\n\\n".join(lines), parse_mode="HTML")
+
+async def ticket_reply_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ADMIN_ID:
+        await update.effective_message.reply_text(t(get_user_lang(update.effective_user.id, context), "admin_denied"))
+        return
+    if len(context.args) < 2 or not context.args[0].isdigit():
+        await update.effective_message.reply_text("قالب: /ticket_reply ID متن پاسخ")
+        return
+    ticket_id = int(context.args[0])
+    reply = " ".join(context.args[1:]).strip()
+    with db() as c:
+        row = c.execute("SELECT user_id FROM support_tickets WHERE id=?", (ticket_id,)).fetchone()
+        if not row:
+            await update.effective_message.reply_text("تیکت پیدا نشد.")
+            return
+        c.execute(
+            "UPDATE support_tickets SET admin_reply=?,status='answered',updated_at=? WHERE id=?",
+            (reply[:4000], datetime.now(timezone.utc).isoformat(), ticket_id),
+        )
+    try:
+        await context.bot.send_message(int(row["user_id"]), f"پاسخ پشتیبانی به تیکت #{ticket_id}:\\n{reply[:3500]}")
+        await update.effective_message.reply_text(f"پاسخ تیکت #{ticket_id} ارسال شد.")
+    except Exception as exc:
+        await update.effective_message.reply_text(f"پاسخ ثبت شد اما ارسال به کاربر ناموفق بود: {str(exc)[:300]}")
+
 async def broadcast_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ADMIN_ID:
         await update.effective_message.reply_text(t(get_user_lang(update.effective_user.id, context), "admin_denied"))
@@ -2488,6 +2536,13 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
     elif action == "support":
         context.user_data["mode"] = None
+        context.user_data["awaiting_support_ticket"] = True
+        await q.edit_message_text(
+            "پیام مشکل را در یک پیام بفرست؛ درخواستت به‌صورت تیکت ثبت می‌شود.\nبرای لغو، /cancel را بزن." if lang == "fa" else
+            "Send your issue in one message to create a support ticket. Use /cancel to stop.",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(t(lang, "main_menu_btn"), callback_data="home")]]),
+        )
+        return
         if lang == "en":
             support_text = (
                 "🛟 <b>Support</b>\n\n"
@@ -3522,6 +3577,26 @@ class DiscreetBot(ExtBot):
 
 async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.message or not update.message.text:
+        return
+    if context.user_data.get("awaiting_support_ticket"):
+        context.user_data["awaiting_support_ticket"] = False
+        uid = update.effective_user.id
+        message_text = update.message.text.strip()
+        if len(message_text) < 5:
+            await update.message.reply_text("شرح مشکل کوتاه است؛ دوباره از بخش پشتیبانی اقدام کن.")
+            return
+        now = datetime.now(timezone.utc).isoformat()
+        with db() as c:
+            cur = c.execute(
+                "INSERT INTO support_tickets(user_id,subject,message,created_at,updated_at) VALUES(?,?,?,?,?)",
+                (uid, "گزارش کاربر تلگرام", message_text[:4000], now, now),
+            )
+            ticket_id = int(cur.lastrowid)
+        try:
+            await context.bot.send_message(ADMIN_ID, f"🎫 تیکت جدید #{ticket_id} از کاربر {uid}:\\n{html_escape(message_text[:3000])}", parse_mode="HTML")
+        except Exception:
+            logging.exception("Could not notify admin about support ticket")
+        await update.message.reply_text(f"تیکت پشتیبانی #{ticket_id} ثبت شد. پاسخ از همین ربات ارسال می‌شود.")
         return
     if context.user_data.get("awaiting_broadcast_message"):
         context.user_data["awaiting_broadcast_message"] = False
@@ -4814,7 +4889,10 @@ def main():
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("app_pair", app_pair_command))
     app.add_handler(CommandHandler("survey", survey_command))
+    app.add_handler(CommandHandler("cancel", lambda update, context: context.user_data.clear()))
     app.add_handler(CommandHandler("broadcast", broadcast_command))
+    app.add_handler(CommandHandler("tickets", tickets_command))
+    app.add_handler(CommandHandler("ticket_reply", ticket_reply_command))
     app.add_handler(CommandHandler("reset", reset))
     app.add_handler(CommandHandler("jobs", jobs_command))
     app.add_handler(CommandHandler("terms", terms_command))
