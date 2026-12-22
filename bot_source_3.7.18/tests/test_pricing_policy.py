@@ -157,5 +157,12 @@ class PricingPolicyTests(unittest.TestCase):
             finally:
                 bot.DB_PATH = old_path
 
+
+    def test_paid_text_is_locked_without_verified_fx(self):
+        with patch.object(bot, "wallet_balance", return_value={"balance_tenths": 5000}), \
+             patch.object(bot, "kaya_credit_toman_rate", return_value=None):
+            unlocked, balance, minimum = bot._paid_text_unlock_status(987654)
+            self.assertFalse(unlocked)
+            self.assertEqual(balance, 5000)
 if __name__ == "__main__":
     unittest.main()
