@@ -36,12 +36,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build sanitized source ZIP
+      - name: Build allowlisted source ZIP
         run: |
-          cd bot_source_3.7.18
-          zip -r "$GITHUB_WORKSPACE/DrnAI_3.8.0_Candidate.zip" . \
-            -x ".env" "*/.env" "*.sqlite" "*.sqlite3" "*.sqlite3-wal" "*.sqlite3-shm" \
-               "*.pyc" "*/__pycache__/*" "*/.venv/*" "*/.git/*" "DrnAI_backups/*"
+          mkdir -p "$RUNNER_TEMP/drnai-package"
+          cp bot_source_3.7.18/bot.py "$RUNNER_TEMP/drnai-package/"
+          cp bot_source_3.7.18/requirements.txt "$RUNNER_TEMP/drnai-package/"
+          cp bot_source_3.7.18/README.md "$RUNNER_TEMP/drnai-package/"
+          cp bot_source_3.7.18/V3.8_RELEASE_NOTES.md "$RUNNER_TEMP/drnai-package/"
+          cp bot_source_3.7.18/start.sh "$RUNNER_TEMP/drnai-package/"
+          cp bot_source_3.7.18/upgrade_termux_v3.8.sh "$RUNNER_TEMP/drnai-package/"
+          cp -R bot_source_3.7.18/android_backend "$RUNNER_TEMP/drnai-package/"
+          cp -R bot_source_3.7.18/tests "$RUNNER_TEMP/drnai-package/"
+          printf '%s\\n' bot.py requirements.txt README.md V3.8_RELEASE_NOTES.md start.sh upgrade_termux_v3.8.sh android_backend/ tests/ > "$RUNNER_TEMP/drnai-package/PACKAGE_MANIFEST.txt"
+          cd "$RUNNER_TEMP/drnai-package"
+          zip -r "$GITHUB_WORKSPACE/DrnAI_3.8.0_Candidate.zip" .
           cd "$GITHUB_WORKSPACE"
           sha256sum DrnAI_3.8.0_Candidate.zip > DrnAI_3.8.0_Candidate.zip.sha256
       - uses: actions/upload-artifact@v4
