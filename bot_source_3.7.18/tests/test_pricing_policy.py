@@ -48,6 +48,16 @@ class PricingPolicyTests(unittest.TestCase):
         with patch.object(bot, "db", return_value=FakeConnection(None)):
             self.assertIsNone(bot.kaya_model_rates("vendor/model"))
 
+    def test_model_rate_requires_fresh_successful_sync_timestamp(self):
+        stale = (bot.datetime.now(bot.timezone.utc) - bot.timedelta(days=2)).isoformat()
+        with patch.object(bot, "db", return_value=FakeConnection((12.5, 25.0, stale))):
+            self.assertIsNone(bot.kaya_model_rates("vendor/model"))
+
+    def test_model_rate_requires_current_sync_snapshot(self):
+        # The SQL join must reject rows not belonging to the current successful sync.
+        with patch.object(bot, "db", return_value=FakeConnection((12.5, 25.0, bot.datetime.now(bot.timezone.utc).isoformat()))):
+            self.assertEqual(bot.kaya_model_rates("vendor/model"), (12.5, 25.0))
+
     def test_invalid_live_model_rate_fails_closed(self):
         for row in ((0, 12), (-1, 12), (float("nan"), 12), (12, float("inf"))):
             with self.subTest(row=row):
@@ -76,6 +86,17 @@ class PricingPolicyTests(unittest.TestCase):
                  patch.object(bot, "kaya_actual_cost_toman", return_value=None), \
                  patch.object(bot, "kaya_claim_site_id") as claim:
                 result = await bot.resolve_kaya_charge(7, "vendor/model", {}, bot.datetime.now(bot.timezone.utc))
+                self.assertIsNone(result[0])
+                claim.assert_not_called()
+        import asyncio
+        asyncio.run(run())
+
+    def test_image_usage_id_is_not_claimed_when_fx_is_unavailable(self):
+        async def run():
+            with patch.object(bot, "kaya_site_credits", new=AsyncMock(return_value=("image-site-1", 2.0))), \\
+                 patch.object(bot, "kaya_actual_cost_toman", return_value=None), \\
+                 patch.object(bot, "kaya_claim_site_id") as claim:
+                result = await bot.resolve_kaya_image_charge(7, "vendor/image", {}, started_at=bot.datetime.now(bot.timezone.utc))
                 self.assertIsNone(result[0])
                 claim.assert_not_called()
         import asyncio
