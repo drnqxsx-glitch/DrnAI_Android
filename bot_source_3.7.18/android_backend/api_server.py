@@ -218,7 +218,16 @@ async def verify_invoice(invoice_id: int, uid: int = Depends(current_user)):
                 "INSERT INTO wallet_transactions(user_id,delta_tenths,kind,description,created_at) VALUES(?,?,?,?,?)",
                 (uid, tenths, "purchase", f"پرداخت خودکار اپلیکیشن #{invoice_id} (Ref:{ref_id})", now_iso)
             )
-    if credited:
+    if not credited:
+        with bot.db() as c:
+            current = c.execute(
+                "SELECT status FROM payment_requests WHERE id=? AND user_id=?",
+                (invoice_id, uid)
+            ).fetchone()
+        status = str(current["status"]) if current else "missing"
+        if status != "approved":
+            return {"ok": False, "status": status, "message": "وضعیت فاکتور تغییر کرده است؛ موجودی دوباره شارژ نشد."}
+    else:
         bot.grant_referral_on_first_approval(uid)
     return {"ok": True, "status": "approved", "tokens": int(req["tokens"]), "reference": str(ref_id)}
 
