@@ -66,7 +66,7 @@ def digest(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 class PairRequest(BaseModel):
-    code: str = Field(min_length=8, max_length=8, pattern=r"^\d{8}$")
+    code: str = Field(min_length=8, max_length=8, regex=r"^\d{8}$")
 
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=12000)
