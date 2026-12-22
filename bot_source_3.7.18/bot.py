@@ -2319,7 +2319,7 @@ async def newchat_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def chats_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
     provider = selected_provider(uid)
-    active = context.user_data.setdefault("active_conversations", {}).get(provider, "default")
+    active = context.user_data.setdefault("active_conversations", {}).get(provider) or get_active_conversation(uid, provider)
     with db() as c:
         rows = c.execute(
             "SELECT conversation_id, MAX(id) AS last_id FROM telegram_chat_history WHERE user_id=? AND provider=? GROUP BY conversation_id ORDER BY last_id DESC LIMIT 15",
@@ -4296,13 +4296,14 @@ async def jobs_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except Exception as e:
             await update.message.reply_text(t(lang, "jobs_err", job_id=job_id, err=str(e)[:700]))
 async def reset(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    lang = get_user_lang(update.effective_user.id, context) if update.effective_user else "fa"
-    provider = selected_provider(update.effective_user.id)
+    uid = update.effective_user.id
+    lang = get_user_lang(uid, context) if update.effective_user else "fa"
+    provider = selected_provider(uid)
     conversation_id = context.user_data.setdefault("active_conversations", {}).get(provider) or get_active_conversation(uid, provider)
     context.user_data.setdefault("history", {})[provider] = []
     with db() as c:
         c.execute("DELETE FROM telegram_chat_history WHERE user_id=? AND provider=? AND conversation_id=?",
-                  (update.effective_user.id, provider, conversation_id))
+                  (uid, provider, conversation_id))
     await update.message.reply_text(t(lang, "reset_done"))
 
 
