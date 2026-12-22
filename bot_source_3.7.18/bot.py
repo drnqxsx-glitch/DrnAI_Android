@@ -529,10 +529,13 @@ def init_db():
         c.execute("CREATE INDEX IF NOT EXISTS idx_app_chat_user_id ON app_chat_messages(user_id, id)")
         c.execute("""CREATE TABLE IF NOT EXISTS telegram_chat_history (
             id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,
-            provider TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL,
-            created_at TEXT NOT NULL
+            provider TEXT NOT NULL, conversation_id TEXT NOT NULL DEFAULT 'default',
+            role TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL
         )""")
-        c.execute("CREATE INDEX IF NOT EXISTS idx_telegram_history_user_provider ON telegram_chat_history(user_id, provider, id)")
+        history_columns = {row[1] for row in c.execute("PRAGMA table_info(telegram_chat_history)").fetchall()}
+        if "conversation_id" not in history_columns:
+            c.execute("ALTER TABLE telegram_chat_history ADD COLUMN conversation_id TEXT NOT NULL DEFAULT 'default'")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_telegram_history_user_provider ON telegram_chat_history(user_id, provider, conversation_id, id)")
         c.execute("""CREATE TABLE IF NOT EXISTS support_tickets (
             id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,
             subject TEXT NOT NULL, message TEXT NOT NULL,
@@ -3286,23 +3289,23 @@ def with_system_prompt(history, lang="fa", assistant_mode="general"):
         prompt += "\n\nACTIVE ASSISTANT MODE: " + presets[assistant_mode]
     return [{"role": "system", "content": prompt}] + list(history)
 
-def load_chat_history(user_id: int, provider: str, limit: int = 12):
+def load_chat_history(user_id: int, provider: str, conversation_id: str = "default", limit: int = 12):
     with db() as c:
         rows = c.execute(
-            "SELECT role,content FROM telegram_chat_history WHERE user_id=? AND provider=? ORDER BY id DESC LIMIT ?",
-            (int(user_id), str(provider), max(1, min(30, int(limit)))),
+            "SELECT role,content FROM telegram_chat_history WHERE user_id=? AND provider=? AND conversation_id=? ORDER BY id DESC LIMIT ?",
+            (int(user_id), str(provider), str(conversation_id), max(1, min(30, int(limit)))),
         ).fetchall()
     return [{"role": row["role"], "content": row["content"]} for row in reversed(rows)]
 
-def save_chat_history(user_id: int, provider: str, history):
+def save_chat_history(user_id: int, provider: str, history, conversation_id: str = "default"):
     clean = [m for m in history if m.get("role") in ("user", "assistant") and isinstance(m.get("content"), str)]
     clean = clean[-12:]
     now = datetime.now(timezone.utc).isoformat()
     with db() as c:
-        c.execute("DELETE FROM telegram_chat_history WHERE user_id=? AND provider=?", (int(user_id), str(provider)))
+        c.execute("DELETE FROM telegram_chat_history WHERE user_id=? AND provider=? AND conversation_id=?", (int(user_id), str(provider), str(conversation_id)))
         c.executemany(
-            "INSERT INTO telegram_chat_history(user_id,provider,role,content,created_at) VALUES(?,?,?,?,?)",
-            [(int(user_id), str(provider), m["role"], m["content"][:24000], now) for m in clean],
+            "INSERT INTO telegram_chat_history(user_id,provider,conversation_id,role,content,created_at) VALUES(?,?,?,?,?,?)",
+            [(int(user_id), str(provider), str(conversation_id), m["role"], m["content"][:24000], now) for m in clean],
         )
 
 def trim_history(history, max_chars=24000, max_msgs=12):
