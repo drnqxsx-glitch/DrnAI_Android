@@ -9,6 +9,7 @@ import asyncio
 import sqlite3
 import glob
 import math
+import io
 from html.parser import HTMLParser
 from html import unescape
 from datetime import datetime, timezone, timedelta
@@ -3580,6 +3581,55 @@ class DiscreetBot(ExtBot):
     async def answer_callback_query(self, callback_query_id, text=None, *args, **kwargs):
         return await super().answer_callback_query(callback_query_id, text, *args, **kwargs)
 
+def extract_document_text(filename: str, raw: bytes) -> str:
+    name = (filename or "").lower()
+    if name.endswith((".txt", ".md", ".csv", ".json", ".log")):
+        return raw.decode("utf-8-sig", errors="replace")
+    if name.endswith(".pdf"):
+        try:
+            from pypdf import PdfReader
+        except ImportError as exc:
+            raise RuntimeError("برای تحلیل PDF، بسته pypdf نصب نیست.") from exc
+        reader = PdfReader(io.BytesIO(raw))
+        pages = []
+        for page in reader.pages[:80]:
+            pages.append(page.extract_text() or "")
+        return "\\n".join(pages)
+    raise RuntimeError("قالب فایل پشتیبانی نمی‌شود. فایل TXT، PDF، MD، CSV یا JSON بفرست.")
+
+async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    message = update.effective_message
+    if not message or not message.document:
+        return
+    doc = message.document
+    filename = doc.file_name or "upload.txt"
+    if int(doc.file_size or 0) > 8 * 1024 * 1024:
+        await message.reply_text("حجم فایل بیش از ۸ مگابایت است.")
+        return
+    if not filename.lower().endswith((".txt", ".md", ".csv", ".json", ".log", ".pdf")):
+        await message.reply_text("قالب فایل پشتیبانی نمی‌شود. TXT، PDF، MD، CSV، JSON یا LOG بفرست.")
+        return
+    status = await message.reply_text("در حال دریافت و استخراج متن فایل…")
+    try:
+        tg_file = await context.bot.get_file(doc.file_id)
+        buffer = io.BytesIO()
+        await tg_file.download_to_memory(out=buffer)
+        extracted = extract_document_text(filename, buffer.getvalue())
+        extracted = extracted.strip()
+        if not extracted:
+            raise RuntimeError("متن قابل استخراجی در فایل پیدا نشد.")
+        context.user_data["pending_document_context"] = {
+            "filename": filename,
+            "text": extracted[:30000],
+        }
+        await status.edit_text(
+            f"فایل «{html_escape(filename)}» دریافت شد و {len(extracted)} نویسه متن استخراج شد.\\n"
+            "حالا سؤال یا دستور تحلیل را بفرست؛ محتوای فایل به درخواست بعدی پیوست می‌شود.",
+            parse_mode="HTML",
+        )
+    except Exception as exc:
+        await status.edit_text(f"استخراج فایل ناموفق بود: {html_escape(str(exc)[:700])}", parse_mode="HTML")
+
 async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.message or not update.message.text:
         return
@@ -3675,6 +3725,13 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
     prompt = update.message.text.strip()
     if not prompt:
         return
+    attached_doc = context.user_data.pop("pending_document_context", None)
+    if attached_doc:
+        prompt = (
+            f"با استفاده از سند پیوست‌شده به درخواست من پاسخ بده. نام فایل: {attached_doc['filename']}\\n"
+            f"<DOCUMENT>\\n{attached_doc['text']}\\n</DOCUMENT>\\n\\n"
+            f"درخواست من: {prompt}"
+        )
     if mode == "image":
         image_provider = selected_image_provider(user_id)
         image_model = selected_image_model(user_id)
@@ -4914,6 +4971,7 @@ def main():
     app.add_handler(CommandHandler("websearch", websearch_command))
     app.add_handler(CommandHandler("health", health_command))
     app.add_handler(CallbackQueryHandler(menu_callback))
+    app.add_handler(MessageHandler(filters.Document.ALL, handle_document))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
     print(f"Drn AI v{BOT_VERSION} started...")
     app.run_polling()
