@@ -253,7 +253,7 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                         Text("انتخاب مدل رایگان", fontSize = 20.sp, fontWeight = FontWeight.Bold)
                         Text("مدل‌های پولی را فعلاً از ربات تلگرام انتخاب کن.", color = Color(0xFFB7C2DA))
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf("inferway", "apillmfree", "kitani").forEach { provider ->
+                            listOf("inferway" to "پیشنهادی", "apillmfree" to "رایگان ۱", "kitani" to "رایگان ۲").forEach { (provider, label) ->
                                 FilterChip(selected = selectedCatalogProvider == provider, onClick = {
                                     selectedCatalogProvider = provider
                                     scope.launch {
@@ -262,7 +262,7 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                                         catch (e: Exception) { status = e.message ?: "دریافت مدل‌ها ناموفق بود." }
                                         busy = false
                                     }
-                                }, label = { Text(provider) })
+                                }, label = { Text(label) })
                             }
                         }
                         Button(onClick = {
