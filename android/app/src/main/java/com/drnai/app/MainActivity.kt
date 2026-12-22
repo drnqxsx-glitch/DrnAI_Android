@@ -1,7 +1,13 @@
 package com.drnai.app
 
 import android.os.Bundle
+import android.content.Intent
+import android.net.Uri
+import android.util.Base64
+import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -14,8 +20,10 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SupportAgent
+import coil.compose.AsyncImage
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -93,6 +101,26 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
     var userId by remember { mutableStateOf("") }
     var balance by remember { mutableStateOf("—") }
     var model by remember { mutableStateOf("—") }
+    var selectedCatalogProvider by remember { mutableStateOf("inferway") }
+    var modelCatalog by remember { mutableStateOf<JSONArray?>(null) }
+    var imagePrompt by remember { mutableStateOf("") }
+    var imageUrl by remember { mutableStateOf("") }
+    var selectedPackage by remember { mutableIntStateOf(100) }
+    var invoiceId by remember { mutableStateOf("") }
+    var paymentUrl by remember { mutableStateOf("") }
+    var invoiceInfo by remember { mutableStateOf("") }
+    var showSupport by remember { mutableStateOf(false) }
+    var supportSubject by remember { mutableStateOf("") }
+    var supportMessage by remember { mutableStateOf("") }
+    var supportTickets by remember { mutableStateOf<JSONArray?>(null) }
+    var conversationId by remember { mutableStateOf("default") }
+    var conversations by remember { mutableStateOf<JSONArray?>(null) }
+    var conversationMenu by remember { mutableStateOf(false) }
+    var documentId by remember { mutableStateOf("") }
+    var documentName by remember { mutableStateOf("") }
+    var isAdmin by remember { mutableStateOf(false) }
+    var adminSummary by remember { mutableStateOf<JSONObject?>(null) }
+    val localContext = LocalContext.current
     var chatInput by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("برای شروع، در تلگرام دستور /app_pair را ارسال کنید.") }
     var busy by remember { mutableStateOf(false) }
@@ -116,9 +144,36 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
             if (text.isBlank()) JSONObject() else JSONObject(text)
         }
 
+    val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                busy = true
+                try {
+                    val bytes = withContext(Dispatchers.IO) {
+                        localContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                            ?: throw IOException("خواندن فایل ممکن نشد.")
+                    }
+                    if (bytes.size > 8 * 1024 * 1024) throw IOException("حجم فایل بیش از ۸ مگابایت است.")
+                    val name = localContext.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                        val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (cursor.moveToFirst() && index >= 0) cursor.getString(index) else null
+                    } ?: "document.txt"
+                    val result = api(
+                        "/v1/documents", "POST",
+                        JSONObject().put("filename", name).put("content_base64", Base64.encodeToString(bytes, Base64.NO_WRAP))
+                    )
+                    documentId = result.optString("document_id")
+                    documentName = result.optString("filename", name)
+                    status = "فایل $documentName آمادهٔ تحلیل است."
+                } catch (e: Exception) { status = e.message ?: "بارگذاری فایل ناموفق بود." }
+                busy = false
+            }
+        }
+    }
     suspend fun refresh() {
         val me = api("/v1/me")
         userId = me.optString("user_id")
+        isAdmin = me.optBoolean("is_admin", false)
         val w = api("/v1/wallet")
         balance = w.optString("balance", "—")
         val m = api("/v1/models")
@@ -127,8 +182,17 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
 
     LaunchedEffect(token) {
         if (token != null) {
-            try { refresh(); status = "اتصال برقرار است." }
-            catch (e: Exception) { status = e.message ?: "ارتباط با Backend برقرار نشد." }
+            try {
+                refresh()
+                conversations = api("/v1/conversations").optJSONArray("conversations")
+                val history = api("/v1/history?conversation_id=$conversationId").optJSONArray("messages") ?: JSONArray()
+                lines.clear()
+                for (i in 0 until history.length()) {
+                    val item = history.optJSONObject(i) ?: continue
+                    lines.add(ChatLine(item.optString("role"), item.optString("content")))
+                }
+                status = "اتصال برقرار است."
+            } catch (e: Exception) { status = e.message ?: "ارتباط با Backend برقرار نشد." }
         }
     }
 
@@ -137,7 +201,7 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                 Column {
                     Text("Drn AI", fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                    Text("Android • 3.7.7", color = Color(0xFF9BA7C4), fontSize = 12.sp)
+                    Text("Android • 4.2.0", color = Color(0xFF9BA7C4), fontSize = 12.sp)
                 }
                 AssistChip(onClick = {
                     scope.launch { busy = true; try { refresh(); status = "به‌روزرسانی شد." } catch(e: Exception) { status = e.message ?: "خطا" }; busy = false }
@@ -177,12 +241,92 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                     StatCard("مدل فعال", model, Modifier.weight(1f), Icons.Default.Chat)
                 }
                 Spacer(Modifier.height(12.dp))
-                TabRow(selectedTabIndex = if (tab == "chat") 0 else 1, containerColor = Color.Transparent) {
-                    Tab(selected = tab == "chat", onClick = { tab = "chat" }, text = { Text("گفت‌وگو") }, icon = { Icon(Icons.Default.Chat, null) })
+                val tabIndex = when (tab) { "chat" -> 0; "image" -> 1; "models" -> 2; "wallet" -> 3; else -> 4 }
+                TabRow(selectedTabIndex = tabIndex, containerColor = Color.Transparent) {
+                    Tab(selected = tab == "chat", onClick = { tab = "chat" }, text = { Text("چت") }, icon = { Icon(Icons.Default.Chat, null) })
+                    Tab(selected = tab == "image", onClick = { tab = "image" }, text = { Text("تصویر") })
+                    Tab(selected = tab == "models", onClick = { tab = "models" }, text = { Text("مدل‌ها") })
                     Tab(selected = tab == "wallet", onClick = { tab = "wallet" }, text = { Text("کیف پول") }, icon = { Icon(Icons.Default.AccountBalanceWallet, null) })
+                    if (isAdmin) {
+                        Tab(selected = tab == "admin", onClick = {
+                            tab = "admin"
+                            scope.launch {
+                                busy = true
+                                try { adminSummary = api("/v1/admin/overview"); status = "گزارش مدیریت به‌روز شد." }
+                                catch (e: Exception) { status = e.message ?: "دریافت گزارش مدیریت ناموفق بود." }
+                                busy = false
+                            }
+                        }, text = { Text("مدیریت") })
+                    }
                 }
                 Spacer(Modifier.height(10.dp))
                 if (tab == "chat") {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Box {
+                            TextButton(onClick = {
+                                scope.launch {
+                                    try { conversations = api("/v1/conversations").optJSONArray("conversations"); conversationMenu = true }
+                                    catch (e: Exception) { status = e.message ?: "دریافت گفت‌وگوها ناموفق بود." }
+                                }
+                            }) { Text("گفت‌وگوها ▾") }
+                            DropdownMenu(expanded = conversationMenu, onDismissRequest = { conversationMenu = false }) {
+                                val list = conversations
+                                if (list != null) {
+                                    for (i in 0 until list.length()) {
+                                        val item = list.optJSONObject(i) ?: continue
+                                        val id = item.optString("conversation_id")
+                                        DropdownMenuItem(
+                                            text = { Text(item.optString("title", id)) },
+                                            onClick = {
+                                                conversationMenu = false
+                                                conversationId = id
+                                                scope.launch {
+                                                    busy = true
+                                                    try {
+                                                        val history = api("/v1/history?conversation_id=$id").optJSONArray("messages") ?: JSONArray()
+                                                        lines.clear()
+                                                        for (j in 0 until history.length()) {
+                                                            val message = history.optJSONObject(j) ?: continue
+                                                            lines.add(ChatLine(message.optString("role"), message.optString("content")))
+                                                        }
+                                                        status = "گفت‌وگو بارگذاری شد."
+                                                    } catch (e: Exception) { status = e.message ?: "بارگذاری گفت‌وگو ناموفق بود." }
+                                                    busy = false
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        TextButton(enabled = !busy, onClick = {
+                            scope.launch {
+                                busy = true
+                                try {
+                                    val result = api("/v1/conversations", "POST", JSONObject().put("title", "گفت‌وگوی جدید"))
+                                    conversationId = result.optString("conversation_id", "default")
+                                    lines.clear()
+                                    conversations = api("/v1/conversations").optJSONArray("conversations")
+                                    status = "گفت‌وگوی جدید ساخته شد."
+                                } catch (e: Exception) { status = e.message ?: "ساخت گفت‌وگو ناموفق بود." }
+                                busy = false
+                            }
+                        }) { Text("+ گفت‌وگوی جدید") }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(enabled = !busy, onClick = {
+                            documentPicker.launch(arrayOf("application/pdf", "text/plain", "text/markdown", "text/csv", "application/json"))
+                        }) { Text(if (documentName.isBlank()) "پیوست فایل" else "فایل: $documentName") }
+                        if (documentId.isNotBlank()) {
+                            TextButton(onClick = {
+                            val id = documentId
+                            scope.launch {
+                                try { api("/v1/documents/$id", "DELETE") } catch (_: Exception) { }
+                                documentId = ""; documentName = ""
+                            }
+                        }) { Text("حذف") }
+                        }
+                    }
                     LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(lines) { line ->
                             val mine = line.role == "user"
@@ -210,7 +354,10 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                             scope.launch {
                                 busy = true
                                 try {
-                                    val result = api("/v1/chat", "POST", JSONObject().put("message", msg))
+                                    val requestBody = JSONObject().put("message", msg).put("conversation_id", conversationId)
+                                    if (documentId.isNotBlank()) requestBody.put("document_id", documentId.toLong())
+                                    val result = api("/v1/chat", "POST", requestBody)
+                                    documentId = ""; documentName = ""
                                     lines.add(ChatLine("assistant", result.optString("answer")))
                                     balance = api("/v1/wallet").optString("balance", balance)
                                 } catch (e: Exception) {
@@ -220,17 +367,175 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                             }
                         }
                     ) { Text(if (busy) "در حال پاسخ..." else "ارسال پیام") }
+                } else if (tab == "admin" && isAdmin) {
+                    Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("داشبورد مدیریت Drn AI", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        Button(enabled = !busy, onClick = {
+                            scope.launch {
+                                busy = true
+                                try { adminSummary = api("/v1/admin/overview"); status = "گزارش به‌روز شد." }
+                                catch (e: Exception) { status = e.message ?: "خطا" }
+                                busy = false
+                            }
+                        }, modifier = Modifier.fillMaxWidth()) { Text("به‌روزرسانی آمار") }
+                        val data = adminSummary
+                        if (data != null) {
+                            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                val metrics = listOf(
+                                    "کل کاربران" to data.optString("users_total"),
+                                    "فعال ۲۴ ساعت" to data.optString("active_24h"),
+                                    "فعال ۷ روز" to data.optString("active_7d"),
+                                    "کل درخواست‌ها" to data.optString("requests_total"),
+                                    "درخواست ناموفق" to data.optString("requests_failed"),
+                                    "پرداخت‌های در انتظار" to data.optString("payments_pending"),
+                                    "واریزی تأییدشده (ریال)" to data.optString("approved_rial"),
+                                    "تیکت‌های باز" to data.optString("support_open"),
+                                    "میانگین بازخورد" to data.optString("feedback_average"),
+                                    "سود ثبت‌شده (توکن)" to data.optString("profit_tokens"),
+                                    "هزینه ثبت‌شده ارائه‌دهنده (تومان)" to data.optString("provider_cost_toman")
+                                )
+                                items(metrics) { metric ->
+                                    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                                        Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text(metric.first, color = Color(0xFFB7C2DA))
+                                            Text(metric.second, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            Text("برای مشاهده گزارش، دکمه به‌روزرسانی آمار را بزن.", color = Color(0xFFB7C2DA))
+                        }
+                    }
+                } else if (tab == "models") {
+                    Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("انتخاب مدل رایگان", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        Text("مدل‌های پولی را فعلاً از ربات تلگرام انتخاب کن.", color = Color(0xFFB7C2DA))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("inferway" to "پیشنهادی", "apillmfree" to "رایگان ۱", "kitani" to "رایگان ۲").forEach { (provider, label) ->
+                                FilterChip(selected = selectedCatalogProvider == provider, onClick = {
+                                    selectedCatalogProvider = provider
+                                    scope.launch {
+                                        busy = true
+                                        try { modelCatalog = api("/v1/models?provider=$provider").optJSONArray("models"); status = "فهرست مدل‌ها دریافت شد." }
+                                        catch (e: Exception) { status = e.message ?: "دریافت مدل‌ها ناموفق بود." }
+                                        busy = false
+                                    }
+                                }, label = { Text(label) })
+                            }
+                        }
+                        Button(onClick = {
+                            scope.launch {
+                                busy = true
+                                try { modelCatalog = api("/v1/models?provider=$selectedCatalogProvider").optJSONArray("models"); status = "فهرست مدل‌ها به‌روز شد." }
+                                catch (e: Exception) { status = e.message ?: "خطا" }
+                                busy = false
+                            }
+                        }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("دریافت فهرست مدل‌ها") }
+                        LazyColumn(Modifier.weight(1f)) {
+                            val items = modelCatalog
+                            if (items != null) {
+                                items(items.length()) { index ->
+                                    val item = items.optJSONObject(index) ?: JSONObject()
+                                    val modelId = item.optString("id")
+                                    Card(Modifier.fillMaxWidth().padding(vertical = 3.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                                        Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text(item.optString("label", modelId), fontWeight = FontWeight.SemiBold)
+                                                Text(item.optString("status"), color = Color(0xFF9BA7C4), fontSize = 11.sp)
+                                            }
+                                            TextButton(enabled = !busy, onClick = {
+                                                scope.launch {
+                                                    busy = true
+                                                    try {
+                                                        val result = api("/v1/models", "POST", JSONObject().put("provider", selectedCatalogProvider).put("model", modelId))
+                                                        model = result.optString("model_label", modelId)
+                                                        status = "مدل فعال تغییر کرد."
+                                                    } catch (e: Exception) { status = e.message ?: "تغییر مدل ناموفق بود." }
+                                                    busy = false
+                                                }
+                                            }) { Text("انتخاب") }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if (tab == "image") {
+                    Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("استودیو تصویر", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        OutlinedTextField(value = imagePrompt, onValueChange = { imagePrompt = it }, modifier = Modifier.fillMaxWidth(), label = { Text("توضیح تصویر") }, minLines = 2, maxLines = 4)
+                        Button(enabled = imagePrompt.isNotBlank() && !busy, onClick = {
+                            val prompt = imagePrompt.trim()
+                            imagePrompt = ""
+                            imageUrl = ""
+                            scope.launch {
+                                busy = true
+                                try {
+                                    val result = api("/v1/images", "POST", JSONObject().put("prompt", prompt))
+                                    imageUrl = result.optString("image_url")
+                                    status = if (result.optBoolean("pending")) "درخواست در صف است؛ شناسه: " + result.optString("job_id") else "تصویر آماده شد."
+                                } catch (e: Exception) { status = e.message ?: "تولید تصویر ناموفق بود." }
+                                busy = false
+                            }
+                        }, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "در حال تولید..." else "تولید تصویر رایگان") }
+                        if (imageUrl.isNotBlank()) {
+                            AsyncImage(model = imageUrl, contentDescription = "Generated image", modifier = Modifier.fillMaxWidth().weight(1f))
+                        }
+                    }
                 } else {
                     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(20.dp)) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("کیف پول Drn AI", fontSize = 20.sp, fontWeight = FontWeight.Bold)
                             Text("موجودی: $balance توکن")
-                            Text("در این مرحله، مشاهده موجودی فعال است. پرداخت در نسخه بعدی رابط کاربری کامل می‌شود.", color = Color(0xFFB7C2DA))
+                            Text("بستهٔ شارژ را انتخاب کن. تأیید پرداخت فقط از سمت درگاه انجام می‌شود.", color = Color(0xFFB7C2DA))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(50, 100, 250).forEach { amount ->
+                                    FilterChip(selected = selectedPackage == amount, onClick = { selectedPackage = amount }, label = { Text("$amount") })
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(500, 1000).forEach { amount ->
+                                    FilterChip(selected = selectedPackage == amount, onClick = { selectedPackage = amount }, label = { Text("$amount") })
+                                }
+                            }
+                            Button(enabled = !busy, onClick = {
+                                scope.launch {
+                                    busy = true
+                                    try {
+                                        val result = api("/v1/wallet/invoice/$selectedPackage", "POST", JSONObject())
+                                        invoiceId = result.optString("invoice_id")
+                                        paymentUrl = result.optString("payment_url")
+                                        invoiceInfo = "فاکتور #$invoiceId\nمبلغ: ${result.optString("amount_rial")} ریال\nوضعیت: ${result.optString("status")}\nاطلاعات پرداخت: ${result.optString("bank_details")}"
+                                        status = if (paymentUrl.isNotBlank()) "فاکتور ساخته شد؛ پرداخت را در درگاه انجام بده." else "فاکتور ساخته شد؛ اطلاعات پرداخت را بررسی کن."
+                                    } catch (e: Exception) { status = e.message ?: "ساخت فاکتور ناموفق بود." }
+                                    busy = false
+                                }
+                            }, modifier = Modifier.fillMaxWidth()) { Text("ساخت فاکتور شارژ $selectedPackage توکن") }
+                            if (invoiceInfo.isNotBlank()) {
+                                Text(invoiceInfo, color = Color(0xFFB7C2DA))
+                                if (paymentUrl.startsWith("https://")) {
+                                    Button(onClick = {
+                                        localContext.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(paymentUrl)))
+                                    }, modifier = Modifier.fillMaxWidth()) { Text("رفتن به درگاه پرداخت") }
+                                }
+                                Button(enabled = !busy && invoiceId.isNotBlank(), onClick = {
+                                    scope.launch {
+                                        busy = true
+                                        try {
+                                            val result = api("/v1/wallet/invoice/$invoiceId/verify", "POST", JSONObject())
+                                            status = "وضعیت فاکتور: ${result.optString("status")}"
+                                            if (result.optString("status") == "approved") { refresh(); invoiceInfo = "پرداخت تأیید شد؛ ${result.optString("tokens")} توکن به کیف پول اضافه شد." }
+                                        } catch (e: Exception) { status = e.message ?: "بررسی پرداخت ناموفق بود." }
+                                        busy = false
+                                    }
+                                }, modifier = Modifier.fillMaxWidth()) { Text("بررسی وضعیت پرداخت") }
+                            }
                             Button(onClick = {
                                 scope.launch { busy = true; try { refresh(); status = "کیف پول به‌روزرسانی شد." } catch(e: Exception) { status = e.message ?: "خطا" }; busy = false }
                             }, modifier = Modifier.fillMaxWidth()) { Text("به‌روزرسانی موجودی") }
                             OutlinedButton(onClick = {
-                                clearToken(); token = null; userId = ""; balance = "—"; lines.clear()
+                                scope.launch { try { api("/v1/auth/session", "DELETE") } catch (_: Exception) { }; clearToken(); token = null; userId = ""; balance = "—"; lines.clear(); isAdmin = false; tab = "chat"; adminSummary = null; status = "اتصال این دستگاه قطع شد." }
                             }, modifier = Modifier.fillMaxWidth()) { Text("قطع اتصال حساب") }
                         }
                     }
@@ -240,13 +545,38 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
             Text(status, color = Color(0xFF9BA7C4), fontSize = 12.sp)
             if (token != null) {
                 TextButton(onClick = {
-                    scope.launch {
-                        try {
-                            val s = api("/v1/support")
-                            status = s.optString("message")
-                        } catch (e: Exception) { status = e.message ?: "پشتیبانی در دسترس نیست." }
+                    showSupport = !showSupport
+                    if (showSupport) scope.launch {
+                        try { supportTickets = api("/v1/support").optJSONArray("tickets") }
+                        catch (e: Exception) { status = e.message ?: "پشتیبانی در دسترس نیست." }
                     }
-                }) { Icon(Icons.Default.SupportAgent, null); Spacer(Modifier.width(6.dp)); Text("پشتیبانی @Drnqx") }
+                }) { Icon(Icons.Default.SupportAgent, null); Spacer(Modifier.width(6.dp)); Text("پشتیبانی و تیکت‌ها") }
+                if (showSupport) {
+                    OutlinedTextField(value = supportSubject, onValueChange = { supportSubject = it.take(120) }, modifier = Modifier.fillMaxWidth(), label = { Text("عنوان درخواست") }, singleLine = true)
+                    OutlinedTextField(value = supportMessage, onValueChange = { supportMessage = it.take(4000) }, modifier = Modifier.fillMaxWidth(), label = { Text("شرح مشکل") }, minLines = 2, maxLines = 4)
+                    Button(enabled = !busy && supportSubject.length >= 3 && supportMessage.length >= 5, onClick = {
+                        scope.launch {
+                            busy = true
+                            try {
+                                val result = api("/v1/support", "POST", JSONObject().put("subject", supportSubject).put("message", supportMessage))
+                                status = "درخواست پشتیبانی #${result.optString("ticket_id")} ثبت شد."
+                                supportSubject = ""; supportMessage = ""
+                                supportTickets = api("/v1/support").optJSONArray("tickets")
+                            } catch (e: Exception) { status = e.message ?: "ثبت درخواست ناموفق بود." }
+                            busy = false
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("ثبت درخواست پشتیبانی") }
+                    val tickets = supportTickets
+                    if (tickets != null) {
+                        LazyColumn(Modifier.heightIn(max = 140.dp)) {
+                            items(tickets.length()) { index ->
+                                val ticket = tickets.optJSONObject(index) ?: JSONObject()
+                                Text("#${ticket.optString("id")} · ${ticket.optString("subject")} · ${ticket.optString("status")}", color = Color(0xFFB7C2DA), fontSize = 12.sp)
+                                if (ticket.optString("admin_reply").isNotBlank()) Text("پاسخ: ${ticket.optString("admin_reply")}", fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
             }
         }
     }

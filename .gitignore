@@ -8,3 +8,9 @@ local.properties
 *.db
 .venv/
 __pycache__/
+# Local environments, runtime logs, databases, and generated backups
+**/.ubuntu-venv/
+*.log
+**/*.backup*
+**/bot_backup*.py
+**/bot_v*_backup.py

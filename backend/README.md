@@ -1,40 +1,48 @@
-# Drn AI Local Backend (Milestone 0.1)
+# Drn AI Local Backend
 
-This service shares the existing Drn AI 3.7.7 SQLite database and provider functions.
-It binds only to `127.0.0.1:8765`; do not change this to `0.0.0.0` for normal phone use.
+This FastAPI service is the local bridge between the Android client and the Telegram bot's existing SQLite database. It is designed to bind to `127.0.0.1:8765` on the same Android device. Do not expose it on `0.0.0.0` or the public internet without a separate production deployment and security review.
 
-## Install on Termux
-Copy `backend/` into `~/telegram_ai_bot_v250/android_backend/` or merge its `bot.py`
-pairing patch into the existing project. Keep the existing `.env` and database in
-`~/telegram_ai_bot_v250/`.
+## Termux setup
+
+Keep the existing project root, `.env`, and SQLite database. Do not overwrite them when updating code.
 
 ```bash
 cd ~/telegram_ai_bot_v250
-# Keep a full backup first.
-mkdir -p android_backend
-# Copy api_server.py, requirements.txt, start_api.sh into android_backend.
-# Use the patched bot.py from this package as the project's bot.py after backup.
-python -m pip install -r android_backend/requirements.txt
-cd android_backend
-export DB_PATH="../bot_usage.sqlite3"
+python -m pip install -r backend/requirements.txt
+export DB_PATH="$PWD/bot_usage.sqlite3"
+cd backend
 uvicorn api_server:app --host 127.0.0.1 --port 8765
 ```
 
-The API expects the Telegram bot and local API to use the same `.env` and SQLite file.
-Run `/app_pair` in Telegram, then enter the one-time 8-digit code in the Android app.
-The code expires in five minutes and can be used once.
+The backend and Telegram bot must use the same database file and compatible schema. Start the Telegram bot separately. Pair the app through `/app_pair`; the one-time pairing code expires after five minutes and can be used once.
 
-## Current milestone scope
-- Telegram one-time pairing and persistent bearer session
-- Account and wallet read endpoints
-- Wallet invoice creation and automatic payment verification endpoints
-- Free-tier text chat and persistent app chat history
-- Support contact
-- VIP chat is intentionally blocked in the Android API until the Telegram bot and
-  local API share a single cross-process billing lock. This prevents race conditions
-  in KayaAI credit reconciliation and wallet settlement.
-- Image generation, promo redemption, referral flows, and admin tools are not yet
-  exposed through the Android API.
+## Security requirements
 
-The APK is a native Android client; the Python backend remains in Termux on the same
-POCO phone. `127.0.0.1` is local to that phone.
+- Keep the listener bound to loopback for local-device use.
+- Store only hashed session tokens and pairing codes.
+- Use constant-time comparisons for secrets where applicable.
+- Apply request-size limits, rate limits, expiry and revocation to sessions.
+- Never log bearer tokens, pairing codes, API keys, or message bodies.
+- Validate ownership on every account, wallet, invoice, and chat-history operation.
+- Keep payment verification server-side; never trust a client-provided payment-success flag.
+- Back up the shared SQLite database before schema changes.
+
+## Current API scope
+
+The Android backend supports pairing/session revocation and expiry, account and wallet reads, server-verified payment invoices, free-tier text chat, persisted chat history, live free text-model catalog and selection, free AI Horde image generation, and persistent support tickets. Support tickets can be listed by their owner and triaged through admin-only API routes. Paid text/image generation remains intentionally restricted in the app until Telegram and API processes share a single cross-process wallet reservation/settlement lock. Promo/referral and VIP subscription management remain Telegram/admin workflows.
+
+## Current API routes
+
+- `GET /health`
+- `POST /v1/auth/pair`, `DELETE /v1/auth/session`
+- `GET /v1/me`, `GET /v1/wallet`
+- `POST /v1/wallet/invoice/{tokens}`, `POST /v1/wallet/invoice/{invoice_id}/verify`
+- `GET /v1/models`, `GET /v1/models?provider=inferway|apillmfree|kitani`, `POST /v1/models`
+- `GET /v1/conversations`, `POST /v1/conversations`, `DELETE /v1/conversations/{id}`
+- `POST /v1/documents`, `DELETE /v1/documents/{id}` (TXT/PDF/MD/CSV/JSON/LOG, 8 MB limit)
+- `POST /v1/chat` (optional document and conversation IDs), `GET /v1/history?conversation_id=...`, `DELETE /v1/history?conversation_id=...`
+- `POST /v1/images` (free AI Horde only)
+- `GET /v1/support`, `POST /v1/support`
+- `GET /v1/admin/overview`, `GET /v1/admin/support`, `POST /v1/admin/support/reply` (admin only)
+
+The Android app includes chat, multiple conversations, document upload/analysis, free model selection, free image generation, wallet invoice creation/verification, support ticket submission/tracking, and an admin analytics dashboard. Payment approval is never inferred from returning from the gateway: the server verifies the invoice with the payment provider.

@@ -9,6 +9,10 @@ import asyncio
 import sqlite3
 import glob
 import math
+import io
+import base64
+from html.parser import HTMLParser
+from html import unescape
 from datetime import datetime, timezone, timedelta
 from typing import Any
 
@@ -23,10 +27,68 @@ from telegram.ext import (
     ContextTypes, filters,
 )
 
+
+# --- Persian UI emoji direction fix (3.7.17) -------------------------------
+# In Persian UI strings, keep all emoji at the end of each line/sentence.
+# Model-generated answers are excluded via ANSWER_MARK in the send wrapper below.
+_FA_RE = re.compile(r"[\u0600-\u06FF]")
+_EMOJI_RE = re.compile(
+    r"(?:[\U0001F1E6-\U0001F1FF]{2}|"
+    r"[\U0001F000-\U0001FAFF\u2600-\u27BF]"
+    r"[\uFE0E\uFE0F]?"
+    r"(?:[\U0001F3FB-\U0001F3FF])?"
+    r"(?:\u200D[\U0001F000-\U0001FAFF\u2600-\u27BF][\uFE0E\uFE0F]?(?:[\U0001F3FB-\U0001F3FF])?)*"
+    r")"
+)
+
+def _fa_emoji_to_line_end(value):
+    if not isinstance(value, str) or not _FA_RE.search(value) or not _EMOJI_RE.search(value):
+        return value
+    fixed = []
+    for line in value.splitlines(keepends=True):
+        ending = "\n" if line.endswith("\n") else ""
+        body = line[:-1] if ending else line
+        found = _EMOJI_RE.findall(body)
+        if found:
+            body = _EMOJI_RE.sub("", body)
+            body = re.sub(r"[ \t]{2,}", " ", body).strip()
+            body = body + (" " if body else "") + "".join(found)
+        fixed.append(body + ending)
+    return "".join(fixed)
+
+# Normalize every inline-keyboard label at its source, including dynamically
+# generated labels. Callback data and all other button options stay unchanged.
+_InlineKeyboardButtonOriginal = InlineKeyboardButton
+def InlineKeyboardButton(text, *args, **kwargs):
+    return _InlineKeyboardButtonOriginal(_fa_emoji_to_line_end(text), *args, **kwargs)
+
+# Normalize bot-authored UI messages/captions centrally. Preserve model answers
+# carrying ANSWER_MARK, so the bot never rewrites users' requested AI output.
+def _install_fa_emoji_outbound_fix():
+    from telegram.ext import ExtBot as _ExtBot
+    def _wrap_text_method(method_name, text_pos=None, text_key="text"):
+        original = getattr(_ExtBot, method_name)
+        async def wrapped(self, *args, **kwargs):
+            args = list(args)
+            candidate = kwargs.get(text_key)
+            if candidate is None and text_pos is not None and len(args) > text_pos:
+                candidate = args[text_pos]
+            if isinstance(candidate, str) and "\u2063" not in candidate:
+                candidate = _fa_emoji_to_line_end(candidate)
+                if text_key in kwargs:
+                    kwargs[text_key] = candidate
+                elif text_pos is not None and len(args) > text_pos:
+                    args[text_pos] = candidate
+            return await original(self, *args, **kwargs)
+        setattr(_ExtBot, method_name, wrapped)
+    _ExtBot._drn_fa_emoji_fix_installed = True
+    return _wrap_text_method
+
+
 load_dotenv()
 
 import logging
-BOT_VERSION = "3.7.7"
+BOT_VERSION = "4.2.0"
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
@@ -36,6 +98,23 @@ INFERWAY_API_KEY = os.getenv("INFERWAY_API_KEY", "").strip()
 KITANI_API_KEY = os.getenv("KITANI_API_KEY", "").strip()
 HORDE_API_KEY = os.getenv("HORDE_API_KEY", "0000000000").strip()
 APILLMFREE_API_KEY = os.getenv("APILLMFREE_API_KEY", "").strip()
+# Explicit allow-list: VISION_MODELS="provider:model-a,model-b;other:model-c".
+# Vision stays disabled unless the operator confirms the provider/model supports image input.
+def parse_vision_models(raw: str):
+    result = {}
+    for entry in (raw or "").split(";"):
+        if ":" not in entry:
+            continue
+        provider, models = entry.split(":", 1)
+        provider = provider.strip()
+        if provider not in {"inferway", "apillmfree", "kitani"}:
+            continue
+        values = {item.strip() for item in models.split(",") if item.strip()}
+        if values:
+            result[provider] = values
+    return result
+
+VISION_MODELS = parse_vision_models(os.getenv("VISION_MODELS", ""))
 KAYA_API_KEY = os.getenv("KAYA_API_KEY", "").strip()
 DB_PATH = os.getenv("DB_PATH", "bot_usage.sqlite3")
 ALERT_THRESHOLD_PERCENT = float(os.getenv("ALERT_THRESHOLD_PERCENT", "20"))
@@ -48,8 +127,8 @@ TOKEN_PRICE_RIAL = max(1, int(os.getenv("TOKEN_PRICE_RIAL", "1000")))
 # KayaAI rates supplied by the bot owner (Toman per 1M API tokens).
 # Sale price targets a 25% gross margin: provider_cost / 0.75.
 KAYA_RATES_TOMAN_PER_M = {
-    "deepseek/deepseek-v4.1-flash-1017": (47385.0, 189540.0),
-    "openai/gpt-6.3-astra": (3790810.0, 18954048.0),
+    "deepseek/deepseek-v4.1-flash-1017": (46621.344, 139864.032),
+    "openai/gpt-6.3-astra": (3805824.0, 19029120.0),
     "google/gemini-nano-banana-3": (710777.0, 3553884.0),
     "google/gemini-3.1-flash-lite-image": (59231.0, 355388.0),
 }
@@ -65,8 +144,19 @@ PAID_WEB_SEARCH_QUERY_MODEL = os.getenv("PAID_WEB_SEARCH_QUERY_MODEL", "deepseek
 # PROFIT_MODE=margin : profit is PROFIT_PERCENT of the SALE price (price = cost / 0.75 for 25%).
 # PROFIT_MODE=markup : profit is PROFIT_PERCENT on top of COST     (price = cost * 1.25 for 25%).
 PROFIT_PERCENT = float(os.getenv("PROFIT_PERCENT", "25"))
-PROFIT_MODE = os.getenv("PROFIT_MODE", "markup").strip().lower()
+PROFIT_MODE = os.getenv("PROFIT_MODE", "margin").strip().lower()
 KAYA_TOMAN_PER_CREDIT = float(os.getenv("KAYA_TOMAN_PER_CREDIT", "472.46"))
+
+def kaya_credit_toman_rate():
+    """Return latest verified KayaAI credit conversion from DB; env value is bootstrap only."""
+    try:
+        with db() as c:
+            row = c.execute("SELECT toman_per_credit FROM kaya_credit_fx WHERE id=1 AND status='ok'").fetchone()
+        if row and math.isfinite(float(row[0])) and 100.0 <= float(row[0]) <= 2000.0:
+            return float(row[0])
+    except Exception:
+        pass
+    return KAYA_TOMAN_PER_CREDIT
 
 def apply_profit(provider_toman: float) -> float:
     p = max(0.0, min(90.0, PROFIT_PERCENT)) / 100.0
@@ -78,9 +168,25 @@ def toman_to_wallet_tenths(sale_toman: float) -> int:
     import math
     return int(math.ceil(sale_toman / (TOKEN_PRICE_RIAL / 100.0) - 1e-12))
 
+def kaya_model_rates(model):
+    """Use synchronized KayaAI rates; legacy constants are only a pre-sync bootstrap."""
+    try:
+        with db() as c:
+            row = c.execute("SELECT input_toman_m, output_toman_m FROM kaya_model_rates WHERE model=?", (model,)).fetchone()
+            sync = c.execute("SELECT status FROM kaya_price_sync WHERE id=1").fetchone()
+        if row and float(row[0]) > 0 and float(row[1]) > 0:
+            return float(row[0]), float(row[1])
+        # Once a catalog snapshot exists, never silently price an unlisted model
+        # from an old hard-coded rate: fail closed instead of risking a loss.
+        if sync and sync[0] == "ok":
+            return None
+    except Exception:
+        pass
+    return KAYA_RATES_TOMAN_PER_M.get(model)
+
 def kaya_charge_tenths(model, input_tokens, output_tokens):
-    """Return wallet tenths (10 Toman each), with 25% gross margin."""
-    rates = KAYA_RATES_TOMAN_PER_M.get(model)
+    """Return wallet tenths (10 Toman each), targeting 25% gross margin."""
+    rates = kaya_model_rates(model)
     if rates is None:
         raise RuntimeError(f"برای مدل {model} تعرفه معتبر تعریف نشده است؛ هزینه‌ای کسر نشد.")
     provider_toman = (
@@ -130,16 +236,31 @@ def kaya_cost_to_wallet_tenths(usage):
 
     if not math.isfinite(KAYA_TOMAN_PER_CREDIT) or KAYA_TOMAN_PER_CREDIT <= 0:
         raise RuntimeError("نرخ تبدیل اعتبار KayaAI معتبر نیست.")
-    return toman_to_wallet_tenths(apply_profit(cost * KAYA_TOMAN_PER_CREDIT))
+    return toman_to_wallet_tenths(apply_profit(cost * kaya_credit_toman_rate()))
 
 
-def wallet_settle(user_id, reserved_tenths, final_tenths, kind, description):
-    """Adjust an existing reservation to actual cost without changing request counters."""
+def wallet_settle(user_id, reserved_tenths, final_tenths, kind, description, settlement_key=None):
+    """Settle a reservation once; repeated calls with the same key are harmless."""
     reserved_tenths, final_tenths = int(reserved_tenths), int(final_tenths)
+    if reserved_tenths < 0 or final_tenths < 0:
+        raise ValueError("Settlement amounts cannot be negative")
+    key = str(settlement_key or f"legacy-settle:{user_id}:{secrets.token_hex(16)}").strip()
     delta = final_tenths - reserved_tenths
     shortfall = 0
     now = datetime.now(timezone.utc).isoformat()
     with db() as c:
+        cur = c.execute(
+            "INSERT OR IGNORE INTO wallet_settlements(settlement_key,user_id,reserved_tenths,final_tenths,created_at) VALUES(?,?,?,?,?)",
+            (key, int(user_id), reserved_tenths, final_tenths, now),
+        )
+        if cur.rowcount != 1:
+            prior = c.execute(
+                "SELECT user_id,reserved_tenths,final_tenths,shortfall_tenths FROM wallet_settlements WHERE settlement_key=?",
+                (key,),
+            ).fetchone()
+            if not prior or int(prior["user_id"]) != int(user_id) or int(prior["reserved_tenths"]) != reserved_tenths or int(prior["final_tenths"]) != final_tenths:
+                raise RuntimeError("Settlement idempotency key was reused with different values")
+            return True, int(prior["shortfall_tenths"])
         if delta > 0:
             c.execute("INSERT OR IGNORE INTO wallets(user_id) VALUES(?)", (user_id,))
             cur = c.execute(
@@ -151,12 +272,12 @@ def wallet_settle(user_id, reserved_tenths, final_tenths, kind, description):
                 avail = int(row[0]) if row else 0
                 take = min(delta, max(0, avail))
                 shortfall = delta - take
-                if shortfall > 0:
-                    description = f"{description} [shortfall={shortfall}; partial debit]"
-                    delta = take
                 if take > 0:
                     c.execute("UPDATE wallets SET balance_tenths=balance_tenths-?, spent_tenths=spent_tenths+? WHERE user_id=?",
                               (take, take, user_id))
+                if shortfall > 0:
+                    description = f"{description} [shortfall={shortfall}; partial debit]"
+                delta = take
         elif delta < 0:
             refund = -delta
             c.execute("UPDATE wallets SET balance_tenths=balance_tenths+?, spent_tenths=MAX(0,spent_tenths-?) WHERE user_id=?",
@@ -164,6 +285,7 @@ def wallet_settle(user_id, reserved_tenths, final_tenths, kind, description):
         if delta:
             c.execute("INSERT INTO wallet_transactions(user_id,delta_tenths,kind,description,created_at) VALUES(?,?,?,?,?)",
                       (user_id, -delta, "settlement", description[:500], now))
+        c.execute("UPDATE wallet_settlements SET shortfall_tenths=? WHERE settlement_key=?", (shortfall, key))
     return True, shortfall
 BANK_DETAILS = os.getenv("BANK_DETAILS", "اطلاعات پرداخت هنوز توسط مدیر تنظیم نشده است.").strip()
 PAYMENT_NOTE = os.getenv("PAYMENT_NOTE", "").strip()
@@ -362,6 +484,16 @@ def init_db():
         c.execute("CREATE INDEX IF NOT EXISTS idx_payment_status_created ON payment_requests(status, created_at)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_usage_user_ts ON usage(user_id, ts)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_wallet_tx_user ON wallet_transactions(user_id, id)")
+        c.execute("""CREATE TABLE IF NOT EXISTS wallet_settlements (
+            settlement_key TEXT PRIMARY KEY, user_id INTEGER NOT NULL,
+            reserved_tenths INTEGER NOT NULL, final_tenths INTEGER NOT NULL,
+            shortfall_tenths INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+        )""")
+        c.execute("""CREATE TABLE IF NOT EXISTS wallet_credit_events (
+            idempotency_key TEXT PRIMARY KEY, user_id INTEGER NOT NULL,
+            tokens INTEGER NOT NULL, description TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
+        )""")
         c.execute("""CREATE TABLE IF NOT EXISTS promo_codes (
             code TEXT PRIMARY KEY,
             tokens INTEGER NOT NULL,
@@ -395,11 +527,61 @@ def init_db():
             role TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL
         )""")
         c.execute("CREATE INDEX IF NOT EXISTS idx_app_chat_user_id ON app_chat_messages(user_id, id)")
+        c.execute("""CREATE TABLE IF NOT EXISTS telegram_chat_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,
+            provider TEXT NOT NULL, conversation_id TEXT NOT NULL DEFAULT 'default',
+            role TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL
+        )""")
+        history_columns = {row[1] for row in c.execute("PRAGMA table_info(telegram_chat_history)").fetchall()}
+        if "conversation_id" not in history_columns:
+            c.execute("ALTER TABLE telegram_chat_history ADD COLUMN conversation_id TEXT NOT NULL DEFAULT 'default'")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_telegram_history_user_provider ON telegram_chat_history(user_id, provider, conversation_id, id)")
+        c.execute("""CREATE TABLE IF NOT EXISTS active_chat_conversations (
+            user_id INTEGER NOT NULL, provider TEXT NOT NULL,
+            conversation_id TEXT NOT NULL, updated_at TEXT NOT NULL,
+            PRIMARY KEY(user_id, provider)
+        )""")
+        c.execute("""CREATE TABLE IF NOT EXISTS support_tickets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,
+            subject TEXT NOT NULL, message TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'open', admin_reply TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        )""")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_support_tickets_user ON support_tickets(user_id, id)")
+        c.execute("""CREATE TABLE IF NOT EXISTS user_feedback (
+            user_id INTEGER NOT NULL, day TEXT NOT NULL, rating INTEGER NOT NULL,
+            created_at TEXT NOT NULL, PRIMARY KEY(user_id, day)
+        )""")
         c.execute("""CREATE TABLE IF NOT EXISTS vip_daily_usage (
             user_id INTEGER NOT NULL,
             day TEXT NOT NULL,
             tenths INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY (user_id, day)
+        )""")
+        c.execute("""CREATE TABLE IF NOT EXISTS vip_subscriptions (
+            user_id INTEGER PRIMARY KEY,
+            plan_name TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'active',
+            starts_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            daily_limit_tenths INTEGER NOT NULL,
+            granted_by INTEGER NOT NULL,
+            source TEXT NOT NULL DEFAULT 'admin',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )""")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_vip_subscriptions_expiry ON vip_subscriptions(status, expires_at)")
+        c.execute("""CREATE TABLE IF NOT EXISTS kaya_model_rates (
+            model TEXT PRIMARY KEY, input_toman_m REAL NOT NULL, output_toman_m REAL NOT NULL,
+            source TEXT NOT NULL DEFAULT 'catalog', synced_at TEXT NOT NULL
+        )""")
+        c.execute("""CREATE TABLE IF NOT EXISTS kaya_price_sync (
+            id INTEGER PRIMARY KEY CHECK(id=1), synced_at TEXT, model_count INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'never', detail TEXT DEFAULT ''
+        )""")
+        c.execute("""CREATE TABLE IF NOT EXISTS kaya_credit_fx (
+            id INTEGER PRIMARY KEY CHECK(id=1), toman_per_credit REAL NOT NULL,
+            synced_at TEXT NOT NULL, status TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'kayaai_pricing'
         )""")
 
 
@@ -440,7 +622,7 @@ def set_user_lang(user_id: int, lang: str, context=None):
 def lang_picker_keyboard():
     return InlineKeyboardMarkup([
         [
-            InlineKeyboardButton("🇮🇷 فارسی", callback_data="lang:fa"),
+            InlineKeyboardButton("فارسی 🇮🇷", callback_data="lang:fa"),
             InlineKeyboardButton("🇬🇧 English", callback_data="lang:en"),
         ]
     ])
@@ -460,108 +642,109 @@ def b(lang: str, fa: str, en: str) -> str:
 
 L10N = {
     "fa": {
-        "lang_pick_title": "🇮🇷 زبان ربات را انتخاب کن / 🇬🇧 Choose bot language:\n\nCurrent: <b>🇮🇷 فارسی</b>",
-        "lang_chosen_toast": "🇮🇷 فارسی انتخاب شد",
-        "home_title": "🏠 <b>منوی اصلی</b>\n\nبخش موردنظرت را انتخاب کن:",
-        "text_title": "💬 <b>گفت‌وگوی متنی</b>\n\nابتدا نوع مدل را انتخاب کن:",
-        "tier_free": "🆓 رایگان",
-        "tier_paid": "💳 پولی",
+        "lang_pick_title": "زبان 🇮🇷 ربات را انتخاب کن / 🇬🇧 Choose bot language:\n\nCurrent: <b>🇮🇷 فارسی</b>",
+        "lang_chosen_toast": "فارسی 🇮🇷 انتخاب شد",
+        "home_title": "<b>منوی 🏠 اصلی</b>\n\nبخش موردنظرت را انتخاب کن:",
+        "text_title": "<b>گفت‌وگوی 💬 متنی</b>\n\nابتدا نوع مدل را انتخاب کن:",
+        "tier_free": "رایگان 🆓",
+        "tier_paid": "پولی 💳",
         "tier_paid_locked": "🔒 VIP پولی · خرید توکن",
-        "main_menu_btn": "🏠 منوی اصلی",
+        "main_menu_btn": "منوی 🏠 اصلی",
         "back_btn": "↩️ بازگشت",
-        "ws_on": "🪩🌐 وب سرچ · 🟢 فعال",
-        "ws_off": "🪩🌐 وب سرچ · 🔴 خاموش",
-        "ws_toast_on": "🟢 وب سرچ فعال شد",
-        "ws_toast_off": "🔴 وب سرچ خاموش شد",
-        "image_title": "🖼 <b>استودیو تصویر</b>\n\nبخش فعال: <b>{provider_label}</b>\nمدل انتخاب‌شده: <code>{model}</code>\n\nبخش رایگان یا VIP را انتخاب کن:",
+        "ws_on": "وب 🪩🌐 سرچ · 🟢 فعال",
+        "ws_off": "وب 🪩🌐 سرچ · 🔴 خاموش",
+        "ws_toast_on": "وب 🟢 سرچ فعال شد",
+        "ws_toast_off": "وب 🔴 سرچ خاموش شد",
+        "image_title": "<b>استودیو 🖼 تصویر</b>\n\nبخش فعال: <b>{provider_label}</b>\nمدل انتخاب‌شده: <code>{model}</code>\n\nبخش رایگان یا VIP را انتخاب کن:",
         "provider_paid": "پولی",
         "provider_free": "رایگان",
-        "img_free_btn": "🆓 تولید تصویر رایگان",
-        "img_paid_unlocked_btn": "💎 استودیو تصویر VIP",
-        "img_paid_locked_btn": "🔒 تصویر VIP · خرید توکن",
-        "img_fetching_free": "🆓 در حال دریافت مدل‌های برتر رایگان تصویر...",
-        "img_free_header": "🆓 <b>مدل‌های رایگان تصویر</b>",
+        "img_free_btn": "تولید 🆓 تصویر رایگان",
+        "img_paid_unlocked_btn": "استودیو 💎 تصویر VIP",
+        "img_paid_locked_btn": "تصویر 🔒 VIP · خرید توکن",
+        "img_fetching_free": "در 🆓 حال دریافت مدل‌های برتر رایگان تصویر...",
+        "img_free_header": "<b>مدل‌های 🆓 رایگان تصویر</b>",
         "img_free_sub": "فهرست زنده · {count} مدل برتر",
         "img_free_note": "مدل‌ها رایگان و جامعه‌محورند؛ سرعت و زمان انتظار به داوطلبان فعال و صف بستگی دارد.",
         "img_pick_prompt": "برای انتخاب، دکمه مدل موردنظر را بزن:",
-        "img_paid_header": "💳 <b>مدل‌های پولی تصویر</b>",
+        "img_paid_header": "<b>مدل‌های 💳 پولی تصویر</b>",
         "img_paid_sub": "برای هر مدل توضیح کوتاه درج شده است:",
         "img_paid_pick": "مدل موردنظر را انتخاب کن:",
-        "img_paid_picked": "✅ مدل تصویر پولی انتخاب شد: {label}\nشناسه: {model_id}\n\nحالا توضیح تصویر را بفرست.",
-        "text_fetching_free": "🆓 در حال بررسی مدل‌های منتخب رایگان...",
-        "text_free_header": "🆓 <b>مدل‌های رایگان متن</b>",
+        "img_paid_picked": "مدل ✅ تصویر پولی انتخاب شد: {label}\nشناسه: {model_id}\n\nحالا توضیح تصویر را بفرست.",
+        "text_fetching_free": "در 🆓 حال بررسی مدل‌های منتخب رایگان...",
+        "text_free_header": "<b>مدل‌های 🆓 رایگان متن</b>",
         "text_free_sub": "فقط مدل‌های منتخب نمایش داده می‌شوند. برای هر مدل، توضیح کوتاه و سهمیه اعلامی آمده است:",
-        "text_free_warn": "⚠️ برخی سرویس‌ها فعلاً پاسخ ندادند؛ مدل‌های در دسترس نمایش داده شده‌اند.",
-        "text_paid_header": "💳 <b>مدل‌های پولی گفت‌وگوی متنی</b>",
+        "text_free_warn": "برخی ⚠️ سرویس‌ها فعلاً پاسخ ندادند؛ مدل‌های در دسترس نمایش داده شده‌اند.",
+        "text_paid_header": "<b>مدل‌های 💳 پولی گفت‌وگوی متنی</b>",
         "text_paid_pick": "مدل موردنظرت را انتخاب کن:",
-        "text_model_picked": "✅ مدل انتخاب شد:\n{label}\n\nحالا پیام خود را بفرست.",
-        "kaya_model_picked": "✅ مدل انتخاب شد: {label}\n{hint}\n\nحالا پیام خود را بفرست.",
-        "wallet_buy_btn": "👛 خرید توکن",
-        "wallet_go_btn": "👛 رفتن به کیف پول و خرید توکن",
-        "locked_title": "🔒 <b>دسترسی VIP به {kind_label} قفل است</b>",
+        "text_model_picked": "مدل ✅ انتخاب شد:\n{label}\n\nحالا پیام خود را بفرست.",
+        "kaya_model_picked": "مدل ✅ انتخاب شد: {label}\n{hint}\n\nحالا پیام خود را بفرست.",
+        "wallet_buy_btn": "خرید 👛 توکن",
+        "wallet_go_btn": "رفتن 👛 به کیف پول و خرید توکن",
+        "locked_title": "<b>دسترسی 🔒 VIP به {kind_label} قفل است</b>",
         "locked_body": "برای تجربه سرعت بالا، دقت بیشتر و بدون صف در مدل‌های پرچم‌دار، کیف پولت را شارژ کن.\n💰 موجودی فعلی: <b>{bal:.1f} توکن</b>\n🪙 حداقل موجودی برای شروع: <b>{need} توکن</b>\n\n✨ بدون نیاز به کلید API؛ بلافاصله پس از تأیید شارژ، این بخش خودکار باز می‌شود.",
-        "locked_toast_text": "🔒 بخش متن پولی قفل است؛ ابتدا از کیف پول توکن بخر.",
-        "locked_toast_img": "🔒 بخش تصویر VIP قفل است؛ ابتدا از کیف پول توکن بخر.",
-        "wallet_title": "👛 <b>کیف پول و فروشگاه توکن Drn AI</b>",
-        "wallet_bal": "💰 موجودی فعلی: <b>{bal:.1f} توکن</b>",
-        "wallet_purchased": "➕ مجموع خرید: {val:.1f} توکن",
-        "wallet_spent": "➖ مجموع مصرف: {val:.1f} توکن",
-        "wallet_stats": "💬 پیام‌های VIP: {txt} | 🖼 تصاویر VIP: {img}",
+        "locked_toast_text": "بخش 🔒 متن پولی قفل است؛ ابتدا از کیف پول توکن بخر.",
+        "locked_toast_img": "بخش 🔒 تصویر VIP قفل است؛ ابتدا از کیف پول توکن بخر.",
+        "wallet_title": "<b>کیف 👛 پول و فروشگاه توکن Drn AI</b>",
+        "wallet_bal": "موجودی 💰 فعلی: <b>{bal:.1f} توکن</b>",
+        "wallet_purchased": "مجموع ➕ خرید: {val:.1f} توکن",
+        "wallet_spent": "مجموع ➖ مصرف: {val:.1f} توکن",
+        "wallet_stats": "پیام‌های 💬 VIP: {txt} | 🖼 تصاویر VIP: {img}",
         "wallet_no_tx": "هنوز تراکنشی ثبت نشده است.",
         "wallet_recent_tx": "<b>۵ تراکنش اخیر</b>",
-        "wallet_rate": "💳 تعرفه پایه: هر توکن <b>{rate:,} ریال</b>",
-        "wallet_refresh": "🔄 به‌روزرسانی موجودی",
-        "wallet_promo_btn": "🎟 وارد کردن کد تخفیف",
-        "wallet_ref_btn": "🤝 لینک دعوت من",
-        "wallet_promo_prompt": "🎟 <b>کد تخفیف / هدیه</b>\n\nکد تخفیف خود را در پیام بعدی بفرست تا بررسی و اعمال شود.",
-        "wallet_ref_text": "🤝 <b>سیستم معرفی دوستان</b>\n\nلینک اختصاصی دعوت تو:\n<code>{link}</code>\n\n🎁 با اولین خرید تأییدشده هر دوست، <b>{bonus} توکن</b> به کیف پولت اضافه می‌شود.",
+        "wallet_rate": "تعرفه 💳 پایه: هر توکن <b>{rate:,} ریال</b>",
+        "wallet_refresh": "به‌روزرسانی 🔄 موجودی",
+        "wallet_promo_btn": "وارد 🎟 کردن کد تخفیف",
+        "wallet_ref_btn": "لینک 🤝 دعوت من",
+        "wallet_promo_prompt": "<b>کد 🎟 تخفیف / هدیه</b>\n\nکد تخفیف خود را در پیام بعدی بفرست تا بررسی و اعمال شود.",
+        "wallet_ref_text": "<b>سیستم 🤝 معرفی دوستان</b>\n\nلینک اختصاصی دعوت تو:\n<code>{link}</code>\n\n🎁 با اولین خرید تأییدشده هر دوست، <b>{bonus} توکن</b> به کیف پولت اضافه می‌شود.",
         "back_to_wallet": "↩️ بازگشت به کیف پول",
-        "invoice_submitted": "✅ اعلام پرداخت فاکتور شماره #{req_id} ثبت شد. پس از بررسی، توکن‌ها به کیف پولت اضافه می‌شوند.",
-        "invoice_cancelled": "🗑 فاکتور شماره #{req_id} لغو شد.",
-        "buy_new_pack": "👛 خرید بسته جدید",
-        "invoice_title": "🧾 <b>فاکتور شارژ VIP #{req_id}</b>\n\nبسته: <b>{tokens} توکن</b>\nمبلغ قابل پرداخت: <b>{amount:,} ریال</b>\n(برای تأیید سریع‌تر، دقیقاً همین مبلغ را واریز کن)\n\n💳 اطلاعات پرداخت:\n<code>{bank}</code>\n\nپس از واریز، دکمه «پرداخت را انجام دادم» را بزن.",
-        "pay_approved_user": "✅ پرداخت تأیید شد! {tokens} توکن به کیف پولت اضافه شد.",
-        "pay_rejected_user": "❌ درخواست پرداخت شماره #{req_id} تأیید نشد. برای پیگیری با پشتیبانی تماس بگیر.",
-        "pay_ref_bonus_admin": "🎉 دوست دعوت‌شده‌ات اولین خریدش را انجام داد و {bonus} توکن هدیه به کیف پولت اضافه شد!",
-        "terms_title": "📜 <b>قوانین، شفافیت مالی و حریم خصوصی Drn AI</b>",
+        "invoice_submitted": "اعلام ✅ پرداخت فاکتور شماره #{req_id} ثبت شد. پس از بررسی، توکن‌ها به کیف پولت اضافه می‌شوند.",
+        "invoice_cancelled": "فاکتور 🗑 شماره #{req_id} لغو شد.",
+        "buy_new_pack": "خرید 👛 بسته جدید",
+        "invoice_title": "<b>فاکتور 🧾 شارژ VIP #{req_id}</b>\n\nبسته: <b>{tokens} توکن</b>\nمبلغ قابل پرداخت: <b>{amount:,} ریال</b>\n(برای تأیید سریع‌تر، دقیقاً همین مبلغ را واریز کن)\n\n💳 اطلاعات پرداخت:\n<code>{bank}</code>\n\nپس از واریز، دکمه «پرداخت را انجام دادم» را بزن.",
+        "pay_approved_user": "پرداخت ✅ تأیید شد! {tokens} توکن به کیف پولت اضافه شد.",
+        "pay_rejected_user": "درخواست ❌ پرداخت شماره #{req_id} تأیید نشد. برای پیگیری با پشتیبانی تماس بگیر.",
+        "pay_ref_bonus_admin": "دوست 🎉 دعوت‌شده‌ات اولین خریدش را انجام داد و {bonus} توکن هدیه به کیف پولت اضافه شد!",
+        "terms_title": "<b>قوانین، 📜 شفافیت مالی و حریم خصوصی Drn AI</b>",
         "reset_done": "حافظه گفت‌وگو پاک شد.",
         "choose_start": "ابتدا از /start بخش متن یا تصویر را انتخاب کن.",
         "busy_msg": "⏳ درخواست قبلی‌ات هنوز در حال انجام است؛ لطفاً تا رسیدن جواب صبر کن.",
         "preparing_reply": "⏳ در حال آماده‌سازی پاسخ از مدل {model}{ws}...",
         "ws_active": " · 🌐 وب فعال",
         "cost_msg_footer": "\n\n💰 هزینه این پیام: {cost} توکن | موجودی: {bal} توکن",
-        "cost_img_footer": "💰 هزینه این تصویر: {cost} توکن | موجودی: {bal} توکن",
+        "cost_img_footer": "هزینه 💰 این تصویر: {cost} توکن | موجودی: {bal} توکن",
         "web_sources": "\n\n🌐 <b>منابع جست‌وجوی وب:</b>",
-        "img_done_caption": "✅ تصویر تولید شد\nمدل: {model}",
+        "img_done_caption": "تصویر ✅ تولید شد\nمدل: {model}",
         "img_wait_paid": "⏳ درخواست تصویر ارسال شد؛ لطفاً صبر کن...",
         "img_wait_free": "⏳ درخواست تصویر رایگان ثبت شد؛ در حال انتظار برای صف...",
-        "img_err_refund": "⚠️ خطا در تولید تصویر؛ مبلغ رزروشده بازگردانده شد:\n{err}",
+        "img_err_refund": "خطا ⚠️ در تولید تصویر؛ مبلغ رزروشده بازگردانده شد:\n{err}",
         "img_free_cooldown": "⏱ تولید تصویر رایگان هر {cd} ثانیه یک بار ممکن است؛ {left} ثانیه دیگر دوباره تلاش کن.",
         "txt_free_cooldown": "⏱ برای جلوگیری از فشار روی سرویس رایگان، {left} ثانیه دیگر پیام بعدی را بفرست.",
-        "img_free_limit": "📅 سهمیه رایگان تصویر امروزت ({lim} تصویر) تمام شد و فردا ساعت ۰۰:۰۰ به وقت تهران تازه می‌شود.\nبرای ادامه می‌توانی از مدل‌های پولی تصویر استفاده کنی.",
-        "txt_free_limit": "📅 سهمیه رایگان امروزت ({lim} پیام) تمام شد و فردا ساعت ۰۰:۰۰ به وقت تهران تازه می‌شود.\nبرای ادامه می‌توانی از مدل‌های پولی استفاده کنی.",
-        "insufficient_bal": "⛔ موجودی کیف پول کافی نیست.\nاز کیف پول توکن بخر؛ نیازی به کلید نیست.",
-        "err_prefix": "⚠️ خطا:\n{msg}",
+        "img_free_limit": "سهمیه 📅 رایگان تصویر امروزت ({lim} تصویر) تمام شد و فردا ساعت ۰۰:۰۰ به وقت تهران تازه می‌شود.\nبرای ادامه می‌توانی از مدل‌های پولی تصویر استفاده کنی.",
+        "txt_free_limit": "سهمیه 📅 رایگان امروزت ({lim} پیام) تمام شد و فردا ساعت ۰۰:۰۰ به وقت تهران تازه می‌شود.\nبرای ادامه می‌توانی از مدل‌های پولی استفاده کنی.",
+        "insufficient_bal": "موجودی ⛔ کیف پول کافی نیست.\nاز کیف پول توکن بخر؛ نیازی به کلید نیست.",
+        "err_prefix": "خطا ⚠️:\n{msg}",
         "no_answer": "پاسخی دریافت نشد؛ لطفاً دوباره تلاش کن.",
-        "admin_pw_prompt": "🔐 رمز عبور پنل مدیریت را ارسال کن:",
-        "admin_denied": "⛔ دسترسی غیرمجاز.",
-        "admin_pw_wrong": "❌ رمز عبور اشتباه است ({count}/5).",
-        "admin_pw_locked": "⛔ رمز اشتباه بود؛ ورود مدیریت به مدت ۵ دقیقه قفل شد.",
-        "admin_title": "🔐 پنل مدیریت ربات (v{ver})",
-        "admin_refresh": "🔄 تازه‌سازی آمار",
-        "admin_payments": "💳 پرداخت‌ها",
-        "admin_profit": "📊 گزارش سود",
-        "admin_reconcile": "🧮 حسابرسی",
-        "admin_ledger": "📒 دفتر پولی",
-        "admin_backup": "💾 بک‌آپ فوری",
-        "admin_help_btn": "📖 راهنمای کامل دستورات مدیریت",
-        "admin_ws_btn": "🌐 وب VIP",
+        "admin_pw_prompt": "رمز 🔐 عبور پنل مدیریت را ارسال کن:",
+        "admin_denied": "دسترسی ⛔ غیرمجاز.",
+        "admin_pw_wrong": "رمز ❌ عبور اشتباه است ({count}/5).",
+        "admin_pw_locked": "رمز ⛔ اشتباه بود؛ ورود مدیریت به مدت ۵ دقیقه قفل شد.",
+        "admin_title": "پنل 🔐 مدیریت ربات (v{ver})",
+        "admin_refresh": "تازه‌سازی 🔄 آمار",
+        "admin_payments": "پرداخت‌ها 💳",
+        "admin_profit": "گزارش 📊 سود",
+        "admin_reconcile": "حسابرسی 🧮",
+        "admin_ledger": "دفتر 📒 پولی",
+        "admin_backup": "بک‌آپ 💾 فوری",
+        "admin_help_btn": "راهنمای 📖 کامل دستورات مدیریت",
+        "admin_ws_btn": "وب 🌐 VIP",
         "back_to_img": "↩️ بازگشت به استودیو تصویر",
-        "img_paid_alert": "⚠️ هشدار هزینه تصویر\n\nمحاسبه بر اساس مصرف واقعی تصویر است و نرخ ثابت برای هر تصویر وجود ندارد.",
-        "text_paid_alert": "⚠️ هشدار هزینه متن\n\nمحاسبه بر اساس مصرف واقعی توکن ورودی و خروجی متن است و نرخ ثابت برای هر پیام وجود ندارد.",
+        "back_to_free_txt": "↩️ بازگشت به فهرست مدل‌های رایگان متن",
+        "img_paid_alert": "هشدار ⚠️ هزینه تصویر\n\nمحاسبه بر اساس مصرف واقعی تصویر است و نرخ ثابت برای هر تصویر وجود ندارد.",
+        "text_paid_alert": "هشدار ⚠️ هزینه متن\n\nمحاسبه بر اساس مصرف واقعی توکن ورودی و خروجی متن است و نرخ ثابت برای هر پیام وجود ندارد.",
     },
     "en": {
-        "lang_pick_title": "🇮🇷 زبان ربات را انتخاب کن / 🇬🇧 Choose bot language:\n\nCurrent: <b>🇬🇧 English</b>",
+        "lang_pick_title": "زبان 🇮🇷 ربات را انتخاب کن / 🇬🇧 Choose bot language:\n\nCurrent: <b>🇬🇧 English</b>",
         "lang_chosen_toast": "🇬🇧 English selected",
         "home_title": "🏠 <b>Main Menu</b>\n\nChoose a section:",
         "text_title": "💬 <b>Text Chat</b>\n\nChoose a model tier first:",
@@ -792,14 +975,36 @@ def wallet_refund(user_id, tenths, kind, description, refund_key=None):
                   (user_id, tenths, 'refund', description, now))
     return True
 
-def wallet_add_tokens(user_id, tokens, description, payment_id=None):
-    tenths=int(tokens)*10; now=datetime.now(timezone.utc).isoformat()
+def _wallet_credit_once(c, user_id, tokens, description, idempotency_key):
+    """Credit a wallet exactly once inside the caller's SQLite transaction."""
+    tokens = int(tokens)
+    if tokens <= 0:
+        raise ValueError("Wallet credit must be positive")
+    key = str(idempotency_key or "").strip()
+    if not key:
+        raise ValueError("An idempotency key is required for wallet credits")
+    now = datetime.now(timezone.utc).isoformat()
+    cur = c.execute(
+        "INSERT OR IGNORE INTO wallet_credit_events(idempotency_key,user_id,tokens,description,created_at) VALUES(?,?,?,?,?)",
+        (key, int(user_id), tokens, str(description)[:500], now),
+    )
+    if cur.rowcount != 1:
+        return False
+    tenths = tokens * 10
+    c.execute("INSERT OR IGNORE INTO wallets(user_id) VALUES(?)", (int(user_id),))
+    c.execute("UPDATE wallets SET balance_tenths=balance_tenths+?, purchased_tenths=purchased_tenths+? WHERE user_id=?",
+              (tenths, tenths, int(user_id)))
+    c.execute("INSERT INTO wallet_transactions(user_id,delta_tenths,kind,description,created_at) VALUES(?,?,?,?,?)",
+              (int(user_id), tenths, "purchase", str(description)[:500], now))
+    return True
+
+
+def wallet_add_tokens(user_id, tokens, description, payment_id=None, idempotency_key=None):
+    key = idempotency_key or (f"payment:{int(payment_id)}" if payment_id is not None else None)
+    if key is None:
+        key = f"legacy:{int(user_id)}:{secrets.token_hex(16)}"
     with db() as c:
-        c.execute("INSERT OR IGNORE INTO wallets(user_id) VALUES(?)", (user_id,))
-        c.execute("UPDATE wallets SET balance_tenths=balance_tenths+?, purchased_tenths=purchased_tenths+? WHERE user_id=?",
-                  (tenths,tenths,user_id))
-        c.execute("INSERT INTO wallet_transactions(user_id,delta_tenths,kind,description,created_at) VALUES(?,?,?,?,?)",
-                  (user_id,tenths,'purchase',description,now))
+        return _wallet_credit_once(c, user_id, tokens, description, key)
 
 def wallet_create_payment(user_id, tokens):
     now_dt = datetime.now(timezone.utc); now = now_dt.isoformat()
@@ -826,12 +1031,23 @@ def calc_profit_tenths(wallet_tenths: int) -> int:
         return max(0, wallet_tenths - int(round(base)))
     return max(0, int(round(wallet_tenths * p)))
 
-def record_paid_ledger(user_id: int, kind: str, model: str, source: str, sale_tenths: int, detail: str = ""):
+def record_paid_ledger(user_id: int, kind: str, model: str, source: str,
+                       sale_tenths: int, detail: str = "", actual_provider_cost_toman=None):
     if sale_tenths <= 0:
         return
-    profit_tenths = calc_profit_tenths(sale_tenths)
     sale_toman = sale_tenths * (TOKEN_PRICE_RIAL / 100.0)
-    cost_toman = max(0.0, sale_toman - (profit_tenths * (TOKEN_PRICE_RIAL / 100.0)))
+    if actual_provider_cost_toman is None:
+        m = re.search(r"actual_cost_toman=([0-9]+(?:\.[0-9]+)?)", str(detail))
+        if m:
+            actual_provider_cost_toman = float(m.group(1))
+    if actual_provider_cost_toman is None or not math.isfinite(float(actual_provider_cost_toman)):
+        # Do not manufacture a 25% profit figure when actual upstream cost is unknown.
+        cost_toman = 0.0
+        profit_tenths = 0
+        detail = (detail + " [profit_unverified]")[:500]
+    else:
+        cost_toman = max(0.0, float(actual_provider_cost_toman))
+        profit_tenths = int(math.floor((sale_toman - cost_toman) / (TOKEN_PRICE_RIAL / 100.0)))
     with db() as c:
         c.execute(
             """INSERT INTO paid_ledger(ts,user_id,kind,model,source,provider_cost_toman,sale_tenths,profit_tenths,detail)
@@ -874,12 +1090,12 @@ def wallet_text(user_id, lang="fa"):
             "در صورت بروز خطا یا عدم دریافت پاسخ، مبلغ رزروشده خودکار برمی‌گردد."
         )
     return (
-        "👛 <b>کیف پول و فروشگاه توکن Drn AI</b>\n\n"
-        f"💰 موجودی فعلی: <b>{bal:.1f} توکن</b>\n"
-        f"➕ مجموع خرید: {w['purchased_tenths']/10:.1f} توکن\n"
-        f"➖ مجموع مصرف: {w['spent_tenths']/10:.1f} توکن\n"
-        f"💬 پیام‌های VIP: {w['text_messages']} | 🖼 تصاویر VIP: {w['image_count']}\n\n"
-        "✅ <b>مزیت خرید بسته‌ها:</b>\n"
+        "<b>کیف 👛 پول و فروشگاه توکن Drn AI</b>\n\n"
+        f"موجودی 💰 فعلی: <b>{bal:.1f} توکن</b>\n"
+        f"مجموع ➕ خرید: {w['purchased_tenths']/10:.1f} توکن\n"
+        f"مجموع ➖ مصرف: {w['spent_tenths']/10:.1f} توکن\n"
+        f"پیام‌های 💬 VIP: {w['text_messages']} | 🖼 تصاویر VIP: {w['image_count']}\n\n"
+        "<b>مزیت ✅ خرید بسته‌ها:</b>\n"
         "• کسر هزینه فقط پس از دریافت پاسخ واقعی\n"
         "• دسترسی فوری به GPT-6.3 Astra، DeepSeek V4.1 و Nano Banana 3\n"
         "• بدون نیاز به تحریم‌شکن، کارت بین‌المللی یا کلید API"
@@ -893,14 +1109,14 @@ def wallet_keyboard(lang="fa"):
     is_en = (lang == "en")
     return InlineKeyboardMarkup([
         [
-            InlineKeyboardButton("🪙 50 Tokens" if is_en else "🪙 ۵۰ توکن", callback_data="wallet:buy:50"),
+            InlineKeyboardButton("🪙 50 Tokens" if is_en else "۵۰ 🪙 توکن", callback_data="wallet:buy:50"),
             InlineKeyboardButton("⭐ 100 Tokens" if is_en else "⭐ ۱۰۰ توکن", callback_data="wallet:buy:100"),
         ],
         [
-            InlineKeyboardButton("🚀 250 Tokens" if is_en else "🚀 ۲۵۰ توکن", callback_data="wallet:buy:250"),
-            InlineKeyboardButton("💎 500 Tokens" if is_en else "💎 ۵۰۰ توکن", callback_data="wallet:buy:500"),
+            InlineKeyboardButton("🚀 250 Tokens" if is_en else "۲۵۰ 🚀 توکن", callback_data="wallet:buy:250"),
+            InlineKeyboardButton("💎 500 Tokens" if is_en else "۵۰۰ 💎 توکن", callback_data="wallet:buy:500"),
         ],
-        [InlineKeyboardButton("👑 1000 Tokens" if is_en else "👑 ۱۰۰۰ توکن", callback_data="wallet:buy:1000")],
+        [InlineKeyboardButton("👑 1000 Tokens" if is_en else "۱۰۰۰ 👑 توکن", callback_data="wallet:buy:1000")],
         [
             InlineKeyboardButton(t(lang, "wallet_promo_btn"), callback_data="wallet:promo"),
             InlineKeyboardButton(t(lang, "wallet_ref_btn"), callback_data="wallet:ref"),
@@ -916,20 +1132,20 @@ def wallet_invoice_keyboard(lang="fa", request_id=0, pay_url=None):
     rows = []
     if pay_url:
         rows.append([InlineKeyboardButton(
-            "🌐 Pay Online" if is_en else "🌐 پرداخت آنلاین",
+            "🌐 Pay Online" if is_en else "پرداخت 🌐 آنلاین",
             url=pay_url,
         )])
         rows.append([InlineKeyboardButton(
-            "🔎 Verify Payment" if is_en else "🔎 بررسی وضعیت پرداخت",
+            "🔎 Verify Payment" if is_en else "بررسی 🔎 وضعیت پرداخت",
             callback_data=f"payment:verify:{int(request_id)}",
         )])
     rows.append([InlineKeyboardButton(
-        "✅ I Have Paid" if is_en else "✅ پرداخت را انجام دادم",
+        "✅ I Have Paid" if is_en else "پرداخت ✅ را انجام دادم",
         callback_data=f"payment:submitted:{int(request_id)}",
     )])
     rows.append([
         InlineKeyboardButton(
-            "🗑 Cancel" if is_en else "🗑 لغو فاکتور",
+            "🗑 Cancel" if is_en else "لغو 🗑 فاکتور",
             callback_data=f"payment:cancel:{int(request_id)}",
         ),
         InlineKeyboardButton(t(lang, "back_to_wallet"), callback_data="wallet"),
@@ -1265,7 +1481,7 @@ def model_list_summary(models, provider, lang="fa"):
         lines = [f"🆓 Free: {counts['free']}", f"💳 Paid: {counts['paid']}", f"❔ Unknown: {counts['unknown']}"]
         note = PROVIDER_FREE_NOTES_EN.get(provider, "")
     else:
-        lines = [f"🆓 رایگان تأییدشده: {counts['free']}", f"💳 پولی: {counts['paid']}", f"❔ نامشخص: {counts['unknown']}"]
+        lines = [f"رایگان 🆓 تأییدشده: {counts['free']}", f"پولی 💳: {counts['paid']}", f"نامشخص ❔: {counts['unknown']}"]
         note = PROVIDER_FREE_NOTES.get(provider, "")
     if note: lines.extend(["", note])
     return "\n".join(lines)
@@ -1289,7 +1505,7 @@ def model_keyboard(models, page, prefix, selected="", popularity=None, back_call
     if start + MODELS_PER_PAGE < len(models): nav.append(InlineKeyboardButton("Next ➡️" if is_en else "بعدی ➡️", callback_data=f"{prefix}:page:{page+1}"))
     if nav: rows.append(nav)
     rows.append([
-        InlineKeyboardButton("🔄 Refresh" if is_en else "🔄 دریافت دوباره", callback_data=f"{prefix}:refresh"),
+        InlineKeyboardButton("🔄 Refresh" if is_en else "دریافت 🔄 دوباره", callback_data=f"{prefix}:refresh"),
         InlineKeyboardButton("↩️ Back" if is_en else "↩️ بازگشت", callback_data=back_callback),
     ])
     return InlineKeyboardMarkup(rows)
@@ -1297,10 +1513,10 @@ def model_keyboard(models, page, prefix, selected="", popularity=None, back_call
 def model_category_keyboard(lang="fa"):
     is_en = (lang == "en")
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("🆓 Free Models" if is_en else "🆓 مدل‌های رایگان", callback_data="text:category:free")],
-        [InlineKeyboardButton("💳 Paid Models" if is_en else "💳 مدل‌های پولی", callback_data="text:category:paid")],
-        [InlineKeyboardButton("❔ Unknown Pricing" if is_en else "❔ قیمت نامشخص", callback_data="text:category:unknown")],
-        [InlineKeyboardButton("📋 All Models" if is_en else "📋 همه مدل‌ها", callback_data="text:category:all")],
+        [InlineKeyboardButton("🆓 Free Models" if is_en else "مدل‌های 🆓 رایگان", callback_data="text:category:free")],
+        [InlineKeyboardButton("💳 Paid Models" if is_en else "مدل‌های 💳 پولی", callback_data="text:category:paid")],
+        [InlineKeyboardButton("❔ Unknown Pricing" if is_en else "قیمت ❔ نامشخص", callback_data="text:category:unknown")],
+        [InlineKeyboardButton("📋 All Models" if is_en else "همه 📋 مدل‌ها", callback_data="text:category:all")],
         [InlineKeyboardButton("↩️ Back to Providers" if is_en else "↩️ بازگشت به انتخاب سرویس", callback_data="text:providers")],
     ])
 
@@ -1389,32 +1605,32 @@ async def check_service_connection(provider: str):
         else:
             cfg = PROVIDERS[provider]
             if provider != "apillmfree" and not cfg["key"]:
-                return "🟡 کلید تنظیم نشده", None
+                return "کلید 🟡 تنظیم نشده", None
             headers = headers_for(provider)
             url = cfg["base"] + "/models"
         async with httpx.AsyncClient(timeout=18) as client:
             response = await client.get(url, headers=headers)
         elapsed = round((time.monotonic() - started) * 1000)
         if response.status_code in (200, 201):
-            return "🟢 متصل", elapsed
+            return "متصل 🟢", elapsed
         if response.status_code == 401:
-            return "🔴 کلید API پذیرفته نشد؛ کلید یا تنظیمات ورود را بررسی کن (401)", elapsed
+            return "کلید 🔴 API پذیرفته نشد؛ کلید یا تنظیمات ورود را بررسی کن (401)", elapsed
         if response.status_code == 403:
-            return "🟠 این بخش اجازه دسترسی نمی‌دهد؛ ممکن است سرویس فعال باشد ولی این مسیر بسته باشد (403)", elapsed
+            return "این 🟠 بخش اجازه دسترسی نمی‌دهد؛ ممکن است سرویس فعال باشد ولی این مسیر بسته باشد (403)", elapsed
         if response.status_code == 404:
-            return "🟠 مسیر آزمایش پیدا نشد؛ این نتیجه به‌تنهایی خرابی کل سرویس را ثابت نمی‌کند (404)", elapsed
+            return "مسیر 🟠 آزمایش پیدا نشد؛ این نتیجه به‌تنهایی خرابی کل سرویس را ثابت نمی‌کند (404)", elapsed
         if response.status_code == 429:
-            return "🟠 درخواست‌ها موقتاً محدود شده‌اند؛ کمی بعد دوباره امتحان کن (429)", elapsed
+            return "درخواست‌ها 🟠 موقتاً محدود شده‌اند؛ کمی بعد دوباره امتحان کن (429)", elapsed
         if response.status_code >= 500:
-            return f"🔴 خود سرویس خطای داخلی برگرداند (HTTP {response.status_code})", elapsed
-        return f"🟠 پاسخ غیرمنتظره از سرویس (HTTP {response.status_code})", elapsed
+            return f"خود 🔴 سرویس خطای داخلی برگرداند (HTTP {response.status_code})", elapsed
+        return f"پاسخ 🟠 غیرمنتظره از سرویس (HTTP {response.status_code})", elapsed
     except httpx.TimeoutException:
-        return "🟠 زمان اتصال تمام شد", None
+        return "زمان 🟠 اتصال تمام شد", None
     except Exception as exc:
-        return "🔴 خطای اتصال: " + html_escape(str(exc)[:140]), None
+        return "خطای 🔴 اتصال: " + html_escape(str(exc)[:140]), None
 
 async def diagnostics_text():
-    lines = ["🔎 <b>آزمایش ارتباط با سرویس‌ها</b>", "", "این آزمایش فقط بررسی می‌کند ربات می‌تواند به آدرس سرویس وصل شود؛ موجودی، سهمیه یا امکان انجام همه نوع درخواست را تضمین نمی‌کند.", ""]
+    lines = ["<b>آزمایش 🔎 ارتباط با سرویس‌ها</b>", "", "این آزمایش فقط بررسی می‌کند ربات می‌تواند به آدرس سرویس وصل شود؛ موجودی، سهمیه یا امکان انجام همه نوع درخواست را تضمین نمی‌کند.", ""]
     for key in ("apillmfree", "inferway", "kitani", "horde"):
         label = "AI Horde" if key == "horde" else PROVIDERS[key]["label"]
         state, ms = await check_service_connection(key)
@@ -1426,28 +1642,31 @@ async def diagnostics_text():
 def main_menu(user_id=None, lang="fa"):
     is_en = (lang == "en")
     buttons = [
-        [InlineKeyboardButton("💬 Text Chat" if is_en else "💬 گفت‌وگوی متنی", callback_data="text")],
-        [InlineKeyboardButton("🖼 Image Studio" if is_en else "🖼 ساخت تصویر", callback_data="image")],
-        [InlineKeyboardButton("👛 Wallet" if is_en else "👛 کیف پول", callback_data="wallet")],
-        [InlineKeyboardButton("📜 Terms & Privacy" if is_en else "📜 قوانین و حریم خصوصی", callback_data="terms")],
-        [InlineKeyboardButton("🛟 Support" if is_en else "🛟 پشتیبانی", callback_data="support")],
+        [InlineKeyboardButton("💬 Text Chat" if is_en else "گفت‌وگوی 💬 متنی", callback_data="text")],
+        [InlineKeyboardButton("🖼 Image Studio" if is_en else "ساخت 🖼 تصویر", callback_data="image")],
+        [InlineKeyboardButton("🧠 Assistants" if is_en else "🧠 دستیارهای آماده", callback_data="assistants")],
+        [InlineKeyboardButton("👑 VIP Subscription" if is_en else "اشتراک 👑 VIP", callback_data="vip:status")],
+        [InlineKeyboardButton("👛 Wallet" if is_en else "کیف 👛 پول", callback_data="wallet")],
+        [InlineKeyboardButton("📜 Terms & Privacy" if is_en else "قوانین 📜 و حریم خصوصی", callback_data="terms")],
+        [InlineKeyboardButton("🛟 Support" if is_en else "پشتیبانی 🛟", callback_data="support")],
+        [InlineKeyboardButton("⭐ Feedback" if is_en else "⭐ ثبت بازخورد", callback_data="survey")],
         [InlineKeyboardButton("🌐 🇮🇷/🇬🇧 Language" if is_en else "🌐 🇮🇷/🇬🇧 تغییر زبان", callback_data="lang_menu")],
     ]
     if user_id == ADMIN_ID:
-        buttons.append([InlineKeyboardButton("🔐 Admin Panel" if is_en else "🔐 پنل مدیریت", callback_data="admin_login")])
+        buttons.append([InlineKeyboardButton("🔐 Admin Panel" if is_en else "پنل 🔐 مدیریت", callback_data="admin_login")])
     return InlineKeyboardMarkup(buttons)
 
 def text_tier_keyboard(user_id=None, lang="fa"):
     is_en = (lang == "en")
-    paid_label = "💳 Paid VIP" if is_en else "💳 پولی"
+    paid_label = "💳 Paid VIP" if is_en else "پولی 💳"
     if user_id is not None:
         unlocked, _, _ = _paid_text_unlock_status(user_id)
         if not unlocked:
             paid_label = "🔒 VIP Paid · Buy Tokens" if is_en else "🔒 VIP پولی · خرید توکن"
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("🆓 Free" if is_en else "🆓 رایگان", callback_data="text:tier:free")],
+        [InlineKeyboardButton("🆓 Free" if is_en else "رایگان 🆓", callback_data="text:tier:free")],
         [InlineKeyboardButton(paid_label, callback_data="text:tier:paid")],
-        [InlineKeyboardButton("🏠 Main Menu" if is_en else "🏠 منوی اصلی", callback_data="home")],
+        [InlineKeyboardButton("🏠 Main Menu" if is_en else "منوی 🏠 اصلی", callback_data="home")],
     ])
 
 KAYA_FIXED_MODELS = [
@@ -1471,7 +1690,7 @@ def is_web_search_globally_enabled(context=None) -> bool:
 def web_search_status_badge(context=None, user_mode: str = "auto", lang: str = "fa") -> str:
     is_en = (lang == "en")
     if not is_web_search_globally_enabled(context):
-        return "🔴 Disabled (Global)" if is_en else "🔴 غیرفعال (سراسری)"
+        return "🔴 Disabled (Global)" if is_en else "غیرفعال 🔴 (سراسری)"
     if is_en:
         return {
             "auto": "🟢 Active · Smart (Auto)",
@@ -1479,10 +1698,10 @@ def web_search_status_badge(context=None, user_mode: str = "auto", lang: str = "
             "off": "⚪ OFF by user",
         }.get(user_mode, "🟢 Active · Smart (Auto)")
     return {
-        "auto": "🟢 فعال · هوشمند (خودکار)",
-        "on": "🟢 فعال · همیشه روشن",
-        "off": "⚪ خاموش توسط کاربر",
-    }.get(user_mode, "🟢 فعال · هوشمند (خودکار)")
+        "auto": "فعال 🟢 · هوشمند (خودکار)",
+        "on": "فعال 🟢 · همیشه روشن",
+        "off": "خاموش ⚪ توسط کاربر",
+    }.get(user_mode, "فعال 🟢 · هوشمند (خودکار)")
 
 def vip_promo_banner(mode: str = "text", web_search_mode: str = "auto", badge: str | None = None, lang: str = "fa") -> str:
     if lang == "en":
@@ -1503,21 +1722,21 @@ def vip_promo_banner(mode: str = "text", web_search_mode: str = "auto", badge: s
     ws_label = badge or {"auto": "هوشمند (خودکار)", "on": "همیشه روشن", "off": "خاموش"}.get(web_search_mode, "هوشمند (خودکار)")
     if mode == "image":
         return (
-            f"🌟 <b>امکانات ویژه VIP تصویر (نسخه {BOT_VERSION})</b>\n\n"
+            f"<b>امکانات 🌟 ویژه VIP تصویر (نسخه {BOT_VERSION})</b>\n\n"
             "• ⚡ بدون صف با Nano Banana 3 و Nano Banana 2 Lite\n"
             "• 🎨 کیفیت و سرعت بالا در تولید و ویرایش تصویر\n"
             "• 🛡️ تسویه فقط پس از پاسخ واقعی و برگشت خودکار رزرو در خطا"
         )
     return (
-        f"🌟 <b>امکانات ویژه VIP متن (نسخه {BOT_VERSION})</b>\n\n"
+        f"<b>امکانات 🌟 ویژه VIP متن (نسخه {BOT_VERSION})</b>\n\n"
         "• ⚡ بدون صف با GPT-6.3 Astra و DeepSeek V4.1\n"
         "• 🛡️ تسویه فقط پس از پاسخ واقعی و برگشت خودکار رزرو در خطا\n"
         f"• 🔎 جست‌وجوی وب (فقط متن VIP): <b>{ws_label}</b>"
     )
 
 KAYA_TEXT_MODEL_DESCRIPTIONS = {
-    "openai/gpt-6.3-astra": "🎯 پرچم‌دار تحلیل، استدلال چندمرحله‌ای، معماری نرم‌افزار و نگارش دقیق؛ بهترین گزینه برای کارهای حساس و تجاری.",
-    "deepseek/deepseek-v4.1-flash-1017": "⚡ فوق‌سریع و به‌صرفه برای تولید محتوا، پاسخ‌گویی روزمره و کارهای پرتکرار با کمترین هزینه توکن.",
+    "openai/gpt-6.3-astra": "پرچم‌دار 🎯 تحلیل، استدلال چندمرحله‌ای، معماری نرم‌افزار و نگارش دقیق؛ بهترین گزینه برای کارهای حساس و تجاری.",
+    "deepseek/deepseek-v4.1-flash-1017": "فوق‌سریع ⚡ و به‌صرفه برای تولید محتوا، پاسخ‌گویی روزمره و کارهای پرتکرار با کمترین هزینه توکن.",
 }
 
 KAYA_IMAGE_MODEL_DESCRIPTIONS_EN = {
@@ -1549,13 +1768,13 @@ def kaya_fixed_model_keyboard(user_id, ws_mode: str = "auto", lang="fa"):
     if is_en:
         ws_btn_label = "🪩🌐 Web Search · 🟢 ON" if is_on else "🪩🌐 Web Search · 🔴 OFF"
     else:
-        ws_btn_label = "🪩🌐 وب سرچ · 🟢 فعال" if is_on else "🪩🌐 وب سرچ · 🔴 خاموش"
+        ws_btn_label = "وب 🪩🌐 سرچ · 🟢 فعال" if is_on else "وب 🪩🌐 سرچ · 🔴 خاموش"
     rows.append([
         InlineKeyboardButton(ws_btn_label, callback_data=f"paid_ws:{next_ws}"),
     ])
     rows.append([
         InlineKeyboardButton("↩️ Back" if is_en else "↩️ بازگشت", callback_data="text"),
-        InlineKeyboardButton("🏠 Main Menu" if is_en else "🏠 منوی اصلی", callback_data="home"),
+        InlineKeyboardButton("🏠 Main Menu" if is_en else "منوی 🏠 اصلی", callback_data="home"),
     ])
     return InlineKeyboardMarkup(rows)
 
@@ -1576,7 +1795,7 @@ def provider_menu(user_id=None, tier=None, lang="fa"):
         ])
     buttons.append([InlineKeyboardButton("↩️ Back" if is_en else "↩️ بازگشت", callback_data="home" if tier == "paid" else "text")])
     if tier != "paid":
-        buttons.append([InlineKeyboardButton("🏠 Main Menu" if is_en else "🏠 منوی اصلی", callback_data="home")])
+        buttons.append([InlineKeyboardButton("🏠 Main Menu" if is_en else "منوی 🏠 اصلی", callback_data="home")])
     return InlineKeyboardMarkup(buttons)
 
 def headers_for(provider):
@@ -1718,21 +1937,21 @@ async def chat_completion(provider, messages, model=None, user_id=None, max_toke
 
 async def inferway_status():
     if not INFERWAY_API_KEY:
-        return "🟡 وضعیت اعتبار Inferway: کلید تنظیم نشده است."
+        return "وضعیت 🟡 اعتبار Inferway: کلید تنظیم نشده است."
     async with httpx.AsyncClient(timeout=20) as client:
         r = await client.get("https://api.inferway.ai/v1/billing",
                              headers={"Authorization": f"Bearer {INFERWAY_API_KEY}"})
     if r.status_code == 401:
-        return "🟡 وضعیت Billing Inferway: قابل دریافت نیست (401).\nاین خطا فقط مربوط به نمایش اعتبار است؛ اگر گفت‌وگوی متنی موفق است، اتصال Chat API سالم محسوب می‌شود."
+        return "وضعیت 🟡 Billing Inferway: قابل دریافت نیست (401).\nاین خطا فقط مربوط به نمایش اعتبار است؛ اگر گفت‌وگوی متنی موفق است، اتصال Chat API سالم محسوب می‌شود."
     if r.status_code == 403:
-        return "🟡 وضعیت Billing Inferway: کلید به این بخش دسترسی ندارد (403). گفت‌وگوی متنی جداگانه بررسی می‌شود."
+        return "وضعیت 🟡 Billing Inferway: کلید به این بخش دسترسی ندارد (403). گفت‌وگوی متنی جداگانه بررسی می‌شود."
     if r.status_code >= 400:
-        return f"🟡 وضعیت Billing Inferway: خطای HTTP {r.status_code}."
+        return f"وضعیت 🟡 Billing Inferway: خطای HTTP {r.status_code}."
     try:
         compact = json.dumps(r.json(), ensure_ascii=False)
-        return "🟢 وضعیت Billing Inferway: پاسخ دریافت شد.\\n" + html_escape(compact[:500])
+        return "وضعیت 🟢 Billing Inferway: پاسخ دریافت شد.\\n" + html_escape(compact[:500])
     except Exception:
-        return "🟢 وضعیت Billing Inferway: پاسخ دریافت شد."
+        return "وضعیت 🟢 Billing Inferway: پاسخ دریافت شد."
 
 def find_numeric_field(obj, names):
     """Find a numeric field by normalized key; returns first match."""
@@ -1769,7 +1988,7 @@ async def inferway_low_balance_warning():
         if remaining is not None and total is not None and total > 0:
             percent = (remaining / total) * 100
     if percent is not None and 0 <= percent <= ALERT_THRESHOLD_PERCENT:
-        return f"⚠️ موجودی Inferway حدود {percent:.1f}% باقی مانده است (آستانه هشدار {ALERT_THRESHOLD_PERCENT:.0f}%)."
+        return f"موجودی ⚠️ Inferway حدود {percent:.1f}% باقی مانده است (آستانه هشدار {ALERT_THRESHOLD_PERCENT:.0f}%)."
     return None
 
 async def horde_user_status():
@@ -1886,17 +2105,20 @@ def _parse_site_time(value):
     except Exception:
         return None
 
-async def kaya_site_credits(model, started_at, response_id=None, attempts=4):
-    """Real per-request cost from KayaAI's own /account/usage history.
-    Returns (site_id, credits) or None. Exact id match wins; otherwise exactly ONE
-    unclaimed same-model entry inside the request window is accepted; ambiguity -> None."""
+async def kaya_site_credits(model, started_at, response_id=None, attempts=5, request_type=None):
+    """Resolve one unclaimed KayaAI usage row for this request.
+
+    Exact response/request ID wins. Fallback is accepted only when exactly one
+    unclaimed row matches model, time window and (when supplied) request type.
+    Ambiguous matches are rejected to prevent cross-billing.
+    """
     if not KAYA_API_KEY:
         return None
     base = PROVIDERS["kaya"]["base"]
     if base.endswith("/v1"):
         base = base[:-3]
     headers = {"Authorization": f"Bearer {KAYA_API_KEY}"}
-    lo = started_at.timestamp() - 90
+    lo = started_at.timestamp() - 120
     global LAST_SITE_DEBUG
     LAST_SITE_DEBUG = "no_response"
     for attempt in range(attempts):
@@ -1904,34 +2126,60 @@ async def kaya_site_credits(model, started_at, response_id=None, attempts=4):
             await asyncio.sleep(1.5)
         try:
             async with httpx.AsyncClient(timeout=httpx.Timeout(20.0, connect=10.0)) as client:
-                r = await client.get(base + "/account/usage", headers=headers, params={"limit": 30, "offset": 0})
+                r = await client.get(base + "/account/usage", headers=headers,
+                                     params={"limit": 100, "offset": 0})
             if r.status_code != 200:
+                LAST_SITE_DEBUG = f"usage_http_{r.status_code}"
                 continue
-            items = ((r.json().get("history") or {}).get("items")) or []
-        except Exception:
+            payload = r.json()
+            items = ((payload.get("history") or {}).get("items")) or []
+        except Exception as exc:
+            LAST_SITE_DEBUG = f"usage_error={type(exc).__name__}"
             continue
         with db() as c:
             claimed = {row[0] for row in c.execute("SELECT site_id FROM kaya_billed_ids")}
-        cands = []
-        for it in items:
-            sid = str(it.get("id", ""))
+        candidates = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            sid = str(item.get("id", ""))
             if not sid or sid in claimed:
                 continue
             try:
-                credits = float(it.get("credits"))
+                credits = float(item.get("credits"))
             except (TypeError, ValueError):
                 continue
-            if credits <= 0 or str(it.get("status", "")).lower() in ("error", "failed", "failure"):
+            if not math.isfinite(credits) or credits <= 0:
                 continue
+            status = str(item.get("status", "")).lower()
+            if status in ("error", "failed", "failure", "cancelled"):
+                continue
+            item_model = str(item.get("model", ""))
+            item_type = str(item.get("requestType", item.get("request_type", ""))).lower()
             if response_id and sid == str(response_id):
+                if item_model and item_model != model:
+                    continue
+                if request_type and item_type:
+                    aliases = {"chat": ("chat", "text", "completion", "completions"),
+                               "image": ("image", "generation", "images")}.get(request_type, (request_type,))
+                    if not any(alias in item_type for alias in aliases):
+                        continue
                 return sid, credits
-            t = _parse_site_time(it.get("createdAt"))
-            if it.get("model") == model and t is not None and t.timestamp() >= lo:
-                cands.append((sid, credits))
-        LAST_SITE_DEBUG = f"site_items={len(items)} cands={len(cands)} models={sorted({str(i.get('model')) for i in items[:5]})} types={sorted({str(i.get('requestType')) for i in items[:5]})}"
-        if len(cands) == 1:
-            return cands[0]
-        if len(cands) > 1:
+            if item_model != model:
+                continue
+            if request_type and item_type:
+                aliases = {"chat": ("chat", "text", "completion", "completions"),
+                           "image": ("image", "generation", "images")}.get(request_type, (request_type,))
+                if not any(alias in item_type for alias in aliases):
+                    continue
+            created = _parse_site_time(item.get("createdAt", item.get("created_at")))
+            if created is not None and created.timestamp() >= lo:
+                candidates.append((sid, credits))
+        LAST_SITE_DEBUG = (f"site_items={len(items)} candidates={len(candidates)} "
+                           f"request_type={request_type or 'any'}")
+        if len(candidates) == 1:
+            return candidates[0]
+        if len(candidates) > 1:
             return None
     return None
 
@@ -1941,20 +2189,35 @@ def kaya_claim_site_id(site_id, user_id, credits, model):
                         (site_id, user_id, credits, model, datetime.now(timezone.utc).isoformat()))
         return cur.rowcount == 1
 
+def kaya_actual_cost_toman(credits):
+    rate = kaya_credit_toman_rate()
+    value = float(credits) * rate
+    if not math.isfinite(value) or value <= 0:
+        return None
+    return value
+
 async def resolve_kaya_charge(user_id, model, usage, started_at, response_id=None):
-    """Return (wallet_tenths, source, note). Order: site history credits -> usage.cost -> token rate table."""
-    site = await kaya_site_credits(model, started_at, response_id)
+    """Final text billing uses authoritative per-request KayaAI credits only."""
+    site = await kaya_site_credits(model, started_at, response_id, request_type="chat")
     if site and kaya_claim_site_id(site[0], user_id, site[1], model):
-        tenths = toman_to_wallet_tenths(apply_profit(site[1] * KAYA_TOMAN_PER_CREDIT))
-        return tenths, "site", f"site_credits={site[1]} id={site[0]}"
-    inline = kaya_cost_to_wallet_tenths(usage)
-    if inline is not None:
-        return inline, "usage.cost", f"site_match_failed: {LAST_SITE_DEBUG}"
-    counts = usage_token_counts(usage)
-    if counts is not None and model in KAYA_RATES_TOMAN_PER_M:
-        table = kaya_charge_tenths(model, counts[0], counts[1])
-        return table, "rate_table", f"fallback_rate_table; {LAST_SITE_DEBUG}"
-    return None, "none", "no cost source"
+        cost = kaya_actual_cost_toman(site[1])
+        if cost is not None:
+            return toman_to_wallet_tenths(apply_profit(cost)), "site", f"site_credits={site[1]} id={site[0]} actual_cost_toman={cost:.6f}"
+    inline_cost = None
+    if isinstance(usage, dict):
+        raw = usage.get("cost")
+        if raw is None:
+            raw = (usage.get("cost_details") or {}).get("upstream_inference_cost")
+        try:
+            raw = float(raw)
+            if math.isfinite(raw) and raw > 0:
+                inline_cost = kaya_actual_cost_toman(raw)
+        except (TypeError, ValueError):
+            pass
+    if inline_cost is not None:
+        return toman_to_wallet_tenths(apply_profit(inline_cost)), "usage.cost", f"actual_cost_toman={inline_cost:.6f}; site_match_failed={LAST_SITE_DEBUG}"
+    return None, "none", f"no_authoritative_cost; {LAST_SITE_DEBUG}"
+
 
 class _LazyLock:
     def __init__(self): self._l = None
@@ -1991,26 +2254,31 @@ async def kaya_account_total_used():
     except Exception:
         return None
 
-async def resolve_kaya_image_charge(user_id, model, usage, before_total):
-    """Images are not listed in /account/usage, so the real cost is the growth of
-    credits.totalUsed during this request (paid requests are serialized by KAYA_PAID_LOCK)."""
-    if before_total is not None:
-        for attempt in range(6):
-            if attempt:
-                await asyncio.sleep(1.5)
-            after = await kaya_account_total_used()
-            if after is not None and after - before_total > 1e-9:
-                delta = after - before_total
-                tenths = toman_to_wallet_tenths(apply_profit(delta * KAYA_TOMAN_PER_CREDIT))
-                return tenths, "site_delta", f"credits_delta={delta:.4f}"
-    inline = kaya_cost_to_wallet_tenths(usage)
-    if inline is not None:
-        return inline, "usage.cost", "account delta unavailable"
-    counts = usage_token_counts(usage)
-    if counts is not None and model in KAYA_RATES_TOMAN_PER_M:
-        table = kaya_charge_tenths(model, counts[0], counts[1])
-        return table, "rate_table", "fallback_rate_table"
-    return None, "none", "no cost source"
+async def resolve_kaya_image_charge(user_id, model, usage, before_total=None, started_at=None):
+    """Image cost is matched to its own usage-history row, never account-wide delta."""
+    if started_at is None:
+        started_at = datetime.now(timezone.utc) - timedelta(minutes=2)
+    response_id = usage.get("_response_id") if isinstance(usage, dict) else None
+    site = await kaya_site_credits(model, started_at, response_id,
+                                   request_type="image")
+    if site and kaya_claim_site_id(site[0], user_id, site[1], model):
+        cost = kaya_actual_cost_toman(site[1])
+        if cost is not None:
+            return toman_to_wallet_tenths(apply_profit(cost)), "site", f"site_credits={site[1]} id={site[0]} actual_cost_toman={cost:.6f}"
+    inline_cost = None
+    if isinstance(usage, dict):
+        raw = usage.get("cost")
+        if raw is None:
+            raw = (usage.get("cost_details") or {}).get("upstream_inference_cost")
+        try:
+            raw = float(raw)
+            if math.isfinite(raw) and raw > 0:
+                inline_cost = kaya_actual_cost_toman(raw)
+        except (TypeError, ValueError):
+            pass
+    if inline_cost is not None:
+        return toman_to_wallet_tenths(apply_profit(inline_cost)), "usage.cost", f"actual_cost_toman={inline_cost:.6f}"
+    return None, "none", f"no_authoritative_image_cost; {LAST_SITE_DEBUG}"
 
 def _usage_with_id(data):
     u = dict(data.get("usage") or data.get("usage_metadata") or {})
@@ -2053,6 +2321,138 @@ async def kaya_image_generate(prompt: str, model: str):
     raise RuntimeError("پاسخ KayaAI دریافت شد اما آدرس یا داده تصویر در قالب شناخته‌شده نبود: " + json.dumps(data, ensure_ascii=False)[:900])
 
 
+async def newchat_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    uid = update.effective_user.id
+    provider = selected_provider(uid)
+    conversation_id = secrets.token_hex(4)
+    context.user_data.setdefault("active_conversations", {})[provider] = conversation_id
+    set_active_conversation(uid, provider, conversation_id)
+    context.user_data.setdefault("history", {})[provider] = []
+    await update.effective_message.reply_text(f"گفت‌وگوی جدید ساخته شد. شناسه: {conversation_id}")
+
+async def chats_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    uid = update.effective_user.id
+    provider = selected_provider(uid)
+    active = context.user_data.setdefault("active_conversations", {}).get(provider) or get_active_conversation(uid, provider)
+    with db() as c:
+        rows = c.execute(
+            "SELECT conversation_id, MAX(id) AS last_id FROM telegram_chat_history WHERE user_id=? AND provider=? GROUP BY conversation_id ORDER BY last_id DESC LIMIT 15",
+            (uid, provider),
+        ).fetchall()
+    if not rows:
+        await update.effective_message.reply_text("هنوز گفت‌وگوی ذخیره‌شده‌ای وجود ندارد. /newchat را بزن.")
+        return
+    lines = ["گفت‌وگوهای ذخیره‌شده:"]
+    for row in rows:
+        cid = row["conversation_id"]
+        lines.append(("• " if cid != active else "• ✓ ") + cid)
+    lines.append("برای جابه‌جایی: /switchchat شناسه")
+    await update.effective_message.reply_text("\\n".join(lines))
+
+async def switchchat_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not context.args:
+        await update.effective_message.reply_text("قالب: /switchchat شناسه")
+        return
+    uid = update.effective_user.id
+    provider = selected_provider(uid)
+    conversation_id = context.args[0].strip()[:40]
+    with db() as c:
+        row = c.execute(
+            "SELECT 1 FROM telegram_chat_history WHERE user_id=? AND provider=? AND conversation_id=? LIMIT 1",
+            (uid, provider, conversation_id),
+        ).fetchone()
+    if not row:
+        await update.effective_message.reply_text("این گفت‌وگو پیدا نشد یا متعلق به حساب تو نیست.")
+        return
+    context.user_data.setdefault("active_conversations", {})[provider] = conversation_id
+    set_active_conversation(uid, provider, conversation_id)
+    context.user_data.setdefault("history", {})[provider] = load_chat_history(uid, provider, conversation_id)
+    await update.effective_message.reply_text(f"گفت‌وگوی فعال تغییر کرد: {conversation_id}")
+
+async def cancel_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    context.user_data.pop("awaiting_support_ticket", None)
+    context.user_data.pop("awaiting_broadcast_message", None)
+    await update.effective_message.reply_text("عملیات لغو شد.")
+
+async def assistant_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    lang = get_user_lang(update.effective_user.id, context)
+    await update.effective_message.reply_text(
+        "دستیار موردنظر را انتخاب کن:" if lang == "fa" else "Choose an assistant:",
+        reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("💻 برنامه‌نویسی" if lang == "fa" else "💻 Coding", callback_data="assistant:code")],
+            [InlineKeyboardButton("🌍 ترجمه" if lang == "fa" else "🌍 Translation", callback_data="assistant:translate")],
+            [InlineKeyboardButton("✍️ نویسندگی و محتوا" if lang == "fa" else "✍️ Writing & Content", callback_data="assistant:writer")],
+            [InlineKeyboardButton("📊 تحلیل و پژوهش" if lang == "fa" else "📊 Analysis", callback_data="assistant:analyst")],
+            [InlineKeyboardButton("💬 عمومی" if lang == "fa" else "💬 General", callback_data="assistant:general")],
+        ]),
+    )
+
+async def survey_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    lang = get_user_lang(update.effective_user.id, context)
+    await update.effective_message.reply_text(
+        "به Drn AI چه امتیازی می‌دهی؟" if lang == "fa" else "How would you rate Drn AI?",
+        reply_markup=InlineKeyboardMarkup([[
+            InlineKeyboardButton("⭐ 1", callback_data="survey:rate:1"),
+            InlineKeyboardButton("⭐ 2", callback_data="survey:rate:2"),
+            InlineKeyboardButton("⭐ 3", callback_data="survey:rate:3"),
+            InlineKeyboardButton("⭐ 4", callback_data="survey:rate:4"),
+            InlineKeyboardButton("⭐ 5", callback_data="survey:rate:5"),
+        ]]),
+    )
+
+async def tickets_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ADMIN_ID:
+        await update.effective_message.reply_text(t(get_user_lang(update.effective_user.id, context), "admin_denied"))
+        return
+    with db() as c:
+        rows = c.execute(
+            "SELECT id,user_id,subject,message,created_at FROM support_tickets WHERE status='open' ORDER BY id ASC LIMIT 30"
+        ).fetchall()
+    if not rows:
+        await update.effective_message.reply_text("تیکت باز وجود ندارد.")
+        return
+    lines = ["🎫 تیکت‌های باز:"]
+    for row in rows:
+        lines.append(f"#{row['id']} · user={row['user_id']} · {html_escape(row['subject'])}\\n{html_escape(row['message'][:700])}")
+    lines.append("\\nبرای پاسخ: /ticket_reply ID متن پاسخ")
+    await update.effective_message.reply_text("\\n\\n".join(lines), parse_mode="HTML")
+
+async def ticket_reply_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ADMIN_ID:
+        await update.effective_message.reply_text(t(get_user_lang(update.effective_user.id, context), "admin_denied"))
+        return
+    if len(context.args) < 2 or not context.args[0].isdigit():
+        await update.effective_message.reply_text("قالب: /ticket_reply ID متن پاسخ")
+        return
+    ticket_id = int(context.args[0])
+    reply = " ".join(context.args[1:]).strip()
+    if not reply:
+        await update.effective_message.reply_text("متن پاسخ خالی است.")
+        return
+    with db() as c:
+        row = c.execute("SELECT user_id FROM support_tickets WHERE id=?", (ticket_id,)).fetchone()
+    if not row:
+        await update.effective_message.reply_text("تیکت پیدا نشد.")
+        return
+    try:
+        await context.bot.send_message(int(row["user_id"]), f"پاسخ پشتیبانی به تیکت #{ticket_id}:\\n{reply[:3500]}")
+    except Exception as exc:
+        await update.effective_message.reply_text(f"ارسال پاسخ ناموفق بود؛ تیکت همچنان باز است: {str(exc)[:300]}")
+        return
+    with db() as c:
+        c.execute(
+            "UPDATE support_tickets SET admin_reply=?,status='answered',updated_at=? WHERE id=?",
+            (reply[:4000], datetime.now(timezone.utc).isoformat(), ticket_id),
+        )
+    await update.effective_message.reply_text(f"پاسخ تیکت #{ticket_id} ارسال و ثبت شد.")
+
+async def broadcast_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ADMIN_ID:
+        await update.effective_message.reply_text(t(get_user_lang(update.effective_user.id, context), "admin_denied"))
+        return
+    context.user_data["awaiting_broadcast_message"] = True
+    await update.effective_message.reply_text("متن کمپین را ارسال کن. قبل از ارسال همگانی، پیش‌نمایش و تأیید نهایی نمایش داده می‌شود.")
+
 async def app_pair_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Issue a one-time 8-digit pairing code for the local Android app."""
     uid = int(update.effective_user.id)
@@ -2066,14 +2466,14 @@ async def app_pair_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         c.execute("INSERT INTO app_pair_codes(code_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)",
                   (code_hash, uid, expires, now.isoformat()))
     if lang == "en":
-        msg = ("📱 <b>Drn AI Android pairing</b>\n\n"
-               f"Your one-time code: <code>{code}</code>\n"
-               "Enter it in the Android app within 5 minutes.\n"
+        msg = ("📱 <b>Drn AI Android pairing</b>\\n\\n"
+               f"Your one-time code: <code>{code}</code>\\n"
+               "Enter it in the Android app within 5 minutes.\\n"
                "Do not share this code with anyone.")
     else:
-        msg = ("📱 <b>اتصال اپلیکیشن اندروید Drn AI</b>\n\n"
-               f"کد یک‌بارمصرف شما: <code>{code}</code>\n"
-               "این کد را حداکثر تا ۵ دقیقه در اپلیکیشن وارد کنید.\n"
+        msg = ("<b>اتصال 📱 اپلیکیشن اندروید Drn AI</b>\\n\\n"
+               f"کد یک‌بارمصرف شما: <code>{code}</code>\\n"
+               "این کد را حداکثر تا ۵ دقیقه در اپلیکیشن وارد کنید.\\n"
                "کد را در اختیار هیچ‌کس قرار ندهید.")
     await update.effective_message.reply_text(msg, parse_mode="HTML")
 
@@ -2092,11 +2492,12 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         with db() as c:
             has_tx = c.execute("SELECT 1 FROM wallet_transactions WHERE user_id=? LIMIT 1", (uid,)).fetchone()
         if not has_tx:
-            wallet_add_tokens(uid, WELCOME_BONUS_TOKENS, "هدیه خوش‌آمدگویی VIP")
+            wallet_add_tokens(uid, WELCOME_BONUS_TOKENS, "هدیه خوش‌آمدگویی VIP",
+                              idempotency_key=f"welcome:{int(uid)}")
     cur_lang = get_user_lang(uid, context)
     picker_msg = (
-        "🇮🇷 زبان ربات را انتخاب کن / 🇬🇧 Choose bot language:\n\n"
-        f"Current: <b>{'🇮🇷 فارسی' if cur_lang == 'fa' else '🇬🇧 English'}</b>"
+        "زبان 🇮🇷 ربات را انتخاب کن / 🇬🇧 Choose bot language:\n\n"
+        f"Current: <b>{'فارسی 🇮🇷' if cur_lang == 'fa' else '🇬🇧 English'}</b>"
     )
     await update.message.reply_text(picker_msg, parse_mode="HTML", reply_markup=lang_picker_keyboard())
 
@@ -2126,11 +2527,11 @@ async def _reply_paid_locked(target_msg_or_query, kind_label: str, bal_tenths: i
         )
     else:
         text = (
-            f"🔒 <b>دسترسی VIP به {kind_label} قفل است</b>\n\n"
+            f"<b>دسترسی 🔒 VIP به {kind_label} قفل است</b>\n\n"
             "برای تجربه سرعت بالا، دقت بیشتر و بدون صف در مدل‌های پرچم‌دار، کیف پولت را شارژ کن.\n"
-            f"💰 موجودی فعلی: <b>{bal_tenths / 10:.1f} توکن</b>\n"
-            f"🪙 حداقل موجودی برای شروع: <b>{math.ceil(min_tenths / 10)} توکن</b>\n\n"
-            "✨ بدون نیاز به کلید API؛ بلافاصله پس از تأیید شارژ، این بخش خودکار باز می‌شود."
+            f"موجودی 💰 فعلی: <b>{bal_tenths / 10:.1f} توکن</b>\n"
+            f"حداقل 🪙 موجودی برای شروع: <b>{math.ceil(min_tenths / 10)} توکن</b>\n\n"
+            "بدون ✨ نیاز به کلید API؛ بلافاصله پس از تأیید شارژ، این بخش خودکار باز می‌شود."
             + "\n\n" + vip_promo_banner(banner_mode, "auto", lang=lang)
         )
     kb = InlineKeyboardMarkup([
@@ -2147,6 +2548,94 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = q.from_user.id
     action = q.data
     lang = get_user_lang(user_id, context)
+    if action == "vip:status":
+        await q.edit_message_text(
+            vip_status_text(user_id, lang),
+            parse_mode="HTML",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton(t(lang, "wallet_go_btn"), callback_data="wallet")],
+                [InlineKeyboardButton(t(lang, "main_menu_btn"), callback_data="home")],
+            ]),
+        )
+        return
+    if action == "assistants":
+        await q.edit_message_text(
+            "دستیار موردنظر را انتخاب کن:" if lang == "fa" else "Choose an assistant:",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("💻 برنامه‌نویسی" if lang == "fa" else "💻 Coding", callback_data="assistant:code")],
+                [InlineKeyboardButton("🌍 ترجمه" if lang == "fa" else "🌍 Translation", callback_data="assistant:translate")],
+                [InlineKeyboardButton("✍️ نویسندگی و محتوا" if lang == "fa" else "✍️ Writing & Content", callback_data="assistant:writer")],
+                [InlineKeyboardButton("📊 تحلیل و پژوهش" if lang == "fa" else "📊 Analysis", callback_data="assistant:analyst")],
+                [InlineKeyboardButton("💬 عمومی" if lang == "fa" else "💬 General", callback_data="assistant:general")],
+                [InlineKeyboardButton(t(lang, "main_menu_btn"), callback_data="home")],
+            ]),
+        )
+        return
+    if action.startswith("assistant:"):
+        mode_name = action.split(":", 1)[1]
+        if mode_name not in {"general", "code", "translate", "writer", "analyst"}:
+            await q.answer("حالت نامعتبر است.", show_alert=True)
+            return
+        context.user_data["assistant_mode"] = mode_name
+        context.user_data["mode"] = "text"
+        labels = {"general":"عمومی","code":"برنامه‌نویسی","translate":"ترجمه","writer":"نویسندگی","analyst":"تحلیل"}
+        label = labels.get(mode_name, mode_name)
+        await q.edit_message_text(
+            f"دستیار «{label}» فعال شد. درخواستت را بفرست." if lang == "fa" else f"{mode_name.title()} assistant activated. Send your request.",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(t(lang, "main_menu_btn"), callback_data="home")]]),
+        )
+        return
+    if action.startswith("survey:rate:"):
+        try:
+            rating = int(action.rsplit(":", 1)[1])
+            if rating < 1 or rating > 5:
+                raise ValueError
+            with db() as c:
+                c.execute(
+                    "INSERT INTO user_feedback(user_id,day,rating,created_at) VALUES(?,?,?,?) "
+                    "ON CONFLICT(user_id,day) DO UPDATE SET rating=excluded.rating,created_at=excluded.created_at",
+                    (user_id, tehran_day(), rating, datetime.now(timezone.utc).isoformat()),
+                )
+            await q.answer("ممنون از بازخوردت 🌟")
+            await q.edit_message_text("بازخوردت ثبت شد. ممنون که به بهترشدن Drn AI کمک می‌کنی.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(t(lang, "main_menu_btn"), callback_data="home")]]))
+        except Exception:
+            await q.answer("امتیاز معتبر نیست.", show_alert=True)
+        return
+    if action == "survey":
+        await q.edit_message_text(
+            "به Drn AI چه امتیازی می‌دهی؟" if lang == "fa" else "How would you rate Drn AI?",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("⭐ 1", callback_data="survey:rate:1"), InlineKeyboardButton("⭐ 2", callback_data="survey:rate:2"), InlineKeyboardButton("⭐ 3", callback_data="survey:rate:3"), InlineKeyboardButton("⭐ 4", callback_data="survey:rate:4"), InlineKeyboardButton("⭐ 5", callback_data="survey:rate:5")],
+                [InlineKeyboardButton(t(lang, "main_menu_btn"), callback_data="home")],
+            ]),
+        )
+        return
+    if action.startswith("broadcast:"):
+        if user_id != ADMIN_ID:
+            await q.answer(t(lang, "admin_denied"), show_alert=True)
+            return
+        if action == "broadcast:cancel":
+            context.user_data.pop("broadcast_draft", None)
+            await q.edit_message_text("ارسال همگانی لغو شد.")
+            return
+        if action == "broadcast:confirm":
+            draft = context.user_data.pop("broadcast_draft", "")
+            if not draft:
+                await q.answer("متن کمپین پیدا نشد.", show_alert=True)
+                return
+            with db() as c:
+                ids = [int(row[0]) for row in c.execute("SELECT user_id FROM bot_users").fetchall()]
+            sent = failed = 0
+            await q.edit_message_text(f"ارسال کمپین شروع شد؛ {len(ids)} کاربر در صف.")
+            for target_id in ids:
+                try:
+                    await context.bot.send_message(chat_id=target_id, text=draft)
+                    sent += 1
+                except Exception:
+                    failed += 1
+                await asyncio.sleep(0.04)
+            await context.bot.send_message(chat_id=ADMIN_ID, text=f"گزارش کمپین: ارسال موفق {sent} · ناموفق {failed} · کل {len(ids)}")
+            return
     if action in ("text:tier:paid", "provider:kaya", "text:category:paid") or action.startswith("kaya_model:") or action.startswith("kaya_model_en:"):
         unlocked, bal_t, min_t = _paid_text_unlock_status(user_id)
         if not unlocked:
@@ -2169,8 +2658,8 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif action == "lang_menu":
         cur_lang = get_user_lang(user_id, context)
         txt = (
-            "🇮🇷 زبان ربات را انتخاب کن / 🇬🇧 Choose bot language:\n\n"
-            f"Current: <b>{'🇮🇷 فارسی' if cur_lang == 'fa' else '🇬🇧 English'}</b>"
+            "زبان 🇮🇷 ربات را انتخاب کن / 🇬🇧 Choose bot language:\n\n"
+            f"Current: <b>{'فارسی 🇮🇷' if cur_lang == 'fa' else '🇬🇧 English'}</b>"
         )
         await q.edit_message_text(txt, parse_mode="HTML", reply_markup=lang_picker_keyboard())
     elif action in ("lang:fa", "lang:en"):
@@ -2190,9 +2679,9 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 reply_markup=main_menu(user_id, lang="en"),
             )
         else:
-            await q.answer("🇮🇷 فارسی انتخاب شد", show_alert=False)
+            await q.answer("فارسی 🇮🇷 انتخاب شد", show_alert=False)
             beta_notice = (
-                "⚠️ <b>هشدار: ربات در مرحله تست و بتا است</b>\n\n"
+                "<b>هشدار ⚠️: ربات در مرحله تست و بتا است</b>\n\n"
                 "ممکن است با خطا، باگ یا عملکرد غیرمنتظره مواجه شوید. از شکیبایی شما سپاسگزاریم. "
                 "برای گزارش هرگونه مشکل، از بخش «پشتیبانی» استفاده کنید."
             )
@@ -2203,6 +2692,13 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
     elif action == "support":
         context.user_data["mode"] = None
+        context.user_data["awaiting_support_ticket"] = True
+        await q.edit_message_text(
+            "پیام مشکل را در یک پیام بفرست؛ درخواستت به‌صورت تیکت ثبت می‌شود.\nبرای لغو، /cancel را بزن." if lang == "fa" else
+            "Send your issue in one message to create a support ticket. Use /cancel to stop.",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(t(lang, "main_menu_btn"), callback_data="home")]]),
+        )
+        return
         if lang == "en":
             support_text = (
                 "🛟 <b>Support</b>\n\n"
@@ -2213,11 +2709,11 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
         else:
             support_text = (
-                "🛟 <b>بخش پشتیبانی</b>\n\n"
-                "⚠️ ربات در حال حاضر در مرحله تست و بتا قرار دارد و ممکن است دارای خطا یا باگ باشد.\n\n"
+                "<b>بخش 🛟 پشتیبانی</b>\n\n"
+                "ربات ⚠️ در حال حاضر در مرحله تست و بتا قرار دارد و ممکن است دارای خطا یا باگ باشد.\n\n"
                 "برای گزارش مشکل، توضیح دهید چه اتفاقی افتاده، در کدام بخش بودید و در صورت امکان متن دقیق خطا یا تصویر آن را ارسال کنید. "
                 "گزارش مشکلات را از همین بخش پشتیبانی پیگیری کنید.\n\n"
-                "💬 ارتباط مستقیم با پشتیبانی: <a href=\"https://t.me/Drnqx\">@Drnqx</a>"
+                "ارتباط 💬 مستقیم با پشتیبانی: <a href=\"https://t.me/Drnqx\">@Drnqx</a>"
             )
         await q.edit_message_text(
             support_text,
@@ -2229,7 +2725,7 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif action == "home":
         context.user_data["mode"] = None
         cur_lang = get_user_lang(user_id, context)
-        title = "🏠 <b>Main Menu</b>\n\nChoose a section:" if cur_lang == "en" else "🏠 <b>منوی اصلی</b>\n\nبخش موردنظرت را انتخاب کن:"
+        title = "🏠 <b>Main Menu</b>\n\nChoose a section:" if cur_lang == "en" else "<b>منوی 🏠 اصلی</b>\n\nبخش موردنظرت را انتخاب کن:"
         await q.edit_message_text(title, parse_mode="HTML", reply_markup=main_menu(user_id, lang=cur_lang))
     elif action == "text":
         context.user_data["mode"] = "text"
@@ -2342,6 +2838,26 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 [InlineKeyboardButton(t(lang, "main_menu_btn"), callback_data="home")],
             ]),
         )
+    elif action == "text:free:list":
+        models = context.user_data.get("model_list", [])
+        providers_for_list = context.user_data.get("model_list_providers", [])
+        if not models or context.user_data.get("model_list_mode") != "text" or context.user_data.get("model_category") != "free":
+            await q.edit_message_text(
+                t(lang, "text_fetching_free"),
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton(t(lang, "retry_btn"), callback_data="text:tier:free")],
+                    [InlineKeyboardButton(t(lang, "back_btn"), callback_data="text")],
+                ]),
+            )
+            return
+        descriptions = [t(lang, "text_free_header"), t(lang, "text_free_sub"), ""]
+        for i, (mid, label, status, note) in enumerate(models, 1):
+            descriptions.append(f"<b>{i}. {html_escape(label)}</b>\n{html_escape(note)}")
+        keyboard = model_keyboard(
+            models, 0, "textmodel", selected_model(user_id, selected_provider(user_id)),
+            {}, back_callback="text", lang=lang
+        )
+        await q.edit_message_text("\n\n".join(descriptions), parse_mode="HTML", reply_markup=keyboard)
     elif action == "text:providers":
         await q.edit_message_text(
             t(lang, "text_title"),
@@ -2367,20 +2883,20 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 if failures:
                     descriptions.extend(["", t(lang, "text_free_warn")])
                 descriptions.extend(["", t(lang, "img_pick_prompt")])
-                keyboard = model_keyboard(models, 0, "textmodel", selected_model(user_id, selected_provider(user_id)), {}, back_callback="home", lang=lang)
+                keyboard = model_keyboard(models, 0, "textmodel", selected_model(user_id, selected_provider(user_id)), {}, back_callback="text", lang=lang)
                 await q.edit_message_text("\n\n".join(descriptions), parse_mode="HTML", reply_markup=keyboard)
             except Exception as exc:
                 await q.edit_message_text(t(lang, "free_list_err", err=str(exc)[:1200]), reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(t(lang, "retry_btn"), callback_data="text:tier:free")], [InlineKeyboardButton(t(lang, "back_btn"), callback_data="home")]]))
             return
         title = b(lang, "پولی", "Paid VIP")
-        tier_intro = (b(lang, "💳 بخش پولی گفت‌وگوی متن\nمدل‌های این بخش پولی هستند و هزینه هر پاسخ بر اساس مصرف واقعی کسر می‌شود.\n\n", "💳 Paid VIP Text Chat\nBilled by actual API usage.\n\n") if tier == "paid" else "")
+        tier_intro = (b(lang, "بخش 💳 پولی گفت‌وگوی متن\nمدل‌های این بخش پولی هستند و هزینه هر پاسخ بر اساس مصرف واقعی کسر می‌شود.\n\n", "💳 Paid VIP Text Chat\nBilled by actual API usage.\n\n") if tier == "paid" else "")
         await q.edit_message_text(
             tier_intro + b(lang, f"دسته انتخاب‌شده: {title}\nسرویس را انتخاب کن:", f"Tier: {title}\nChoose a provider:"),
             reply_markup=provider_menu(user_id, tier, lang=lang)
         )
     elif action == "image:providers":
         await q.edit_message_text(b(lang, "سرویس تولید تصویر را انتخاب کن؛ پس از انتخاب سرویس، فهرست مدل‌های همان سرویس نمایش داده می‌شود.", "Choose an image provider to view its models."), reply_markup=InlineKeyboardMarkup([
-            [InlineKeyboardButton(b(lang, "✓ نمایش مدل‌ها", "✓ Show Models"), callback_data="image:models:0")],
+            [InlineKeyboardButton(b(lang, "نمایش ✓ مدل‌ها", "✓ Show Models"), callback_data="image:models:0")],
             [InlineKeyboardButton(t(lang, "back_to_img"), callback_data="image")]]))
     elif action == "image:provider:horde":
         await q.edit_message_text(b(lang, "سرویس تصویر تنظیم شد.", "Image provider updated."), reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(t(lang, "back_btn"), callback_data="image")]]))
@@ -2464,7 +2980,7 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 # Describe only the current page. AI Horde can return hundreds of
                 # models; describing the entire catalogue exceeds Telegram's 4096-char limit.
                 page_items = models[page * MODELS_PER_PAGE:(page + 1) * MODELS_PER_PAGE]
-                image_notes = ["🆓 <b>مدل‌های رایگان تصویر</b>",
+                image_notes = ["<b>مدل‌های 🆓 رایگان تصویر</b>",
                     f"فهرست زنده · {len(models)} مدل برتر بر اساس تعداد کارگر فعال",
                     "مدل‌ها رایگان و جامعه‌محورند؛ سرعت و زمان انتظار به داوطلبان فعال و صف بستگی دارد.", ""]
                 for i, item in enumerate(page_items, page * MODELS_PER_PAGE + 1):
@@ -2476,7 +2992,7 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 image_notes.extend(["", "برای انتخاب، دکمه مدل موردنظر را بزن:"])
                 body = "\n\n".join(image_notes)
             else:
-                text_notes = [f"💳 <b>مدل‌های {category_title} متن از {html_escape(PROVIDERS[provider]['label'])}</b>", "برای هر مدل، توضیح و وضعیت اعلامی ارائه‌دهنده نمایش داده می‌شود:", ""]
+                text_notes = [f"<b>مدل‌های 💳 {category_title} متن از {html_escape(PROVIDERS[provider]['label'])}</b>", "برای هر مدل، توضیح و وضعیت اعلامی ارائه‌دهنده نمایش داده می‌شود:", ""]
                 for i, item in enumerate(models, 1):
                     mid, label, status, note = item[:4]
                     text_notes.append(f"<b>{i}. {html_escape(label)}</b>\n{html_escape(note)}\nشناسه: <code>{html_escape(mid)}</code>")
@@ -2490,7 +3006,7 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await q.edit_message_text(fallback, reply_markup=InlineKeyboardMarkup([
                 [InlineKeyboardButton("↻ تلاش دوباره", callback_data="image:models:0" if mode == "image" else "text:tier:free")],
                 [InlineKeyboardButton("↩️ بازگشت", callback_data="image" if mode == "image" else "home")],
-                [InlineKeyboardButton("🏠 منوی اصلی", callback_data="home")]
+                [InlineKeyboardButton("منوی 🏠 اصلی", callback_data="home")]
             ]))
     elif action.startswith("textmodel:") or action.startswith("imagemodel:"):
         prefix, operation, value = action.split(":", 2)
@@ -2530,12 +3046,12 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 chosen_label = models[idx][1]
                 await q.edit_message_text(
                     t(lang, "text_model_picked", label=chosen_label),
-                    reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(t(lang, "back_to_free_txt"), callback_data="text:tier:free")], [InlineKeyboardButton(t(lang, "main_menu_btn"), callback_data="home")]])
+                    reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(t(lang, "back_to_free_txt"), callback_data="text:free:list")], [InlineKeyboardButton(t(lang, "main_menu_btn"), callback_data="home")]])
                 )
     elif action == "settings_back":
         await q.edit_message_text(b(lang, "به بخش موردنظر برگرد:", "Choose a section:"), reply_markup=InlineKeyboardMarkup([
-            [InlineKeyboardButton(b(lang, "💬 گفت‌وگوی متن", "💬 Text Chat"), callback_data="text")],
-            [InlineKeyboardButton(b(lang, "🖼 تولید تصویر", "🖼 Image Studio"), callback_data="image")],
+            [InlineKeyboardButton(b(lang, "گفت‌وگوی 💬 متن", "💬 Text Chat"), callback_data="text")],
+            [InlineKeyboardButton(b(lang, "تولید 🖼 تصویر", "🖼 Image Studio"), callback_data="image")],
             [InlineKeyboardButton(t(lang, "main_menu_btn"), callback_data="home")]]))
     elif action.startswith("provider:"):
         key = action.split(":", 1)[1]
@@ -2587,7 +3103,7 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await q.edit_message_text(
                 b(lang, f"سرویس انتخاب‌شده: {PROVIDERS[key]['label']}\nدسته: {title}\nبرای مشاهده مدل‌ها دکمه زیر را بزن:", f"Provider: {PROVIDERS[key]['label']}\nTier: {title}\nTap below to view models."),
                 reply_markup=InlineKeyboardMarkup([
-                    [InlineKeyboardButton(b(lang, "📋 نمایش مدل‌ها", "📋 Show Models"),
+                    [InlineKeyboardButton(b(lang, "نمایش 📋 مدل‌ها", "📋 Show Models"),
                         callback_data=f"text:category:{tier}")],
                     [InlineKeyboardButton(b(lang, "↩️ بازگشت به سرویس‌ها", "↩️ Back to Providers"),
                         callback_data=f"text:tier:{tier}")]
@@ -2634,9 +3150,9 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         if lang != "en" else f"\n\n⚠️ Auto gateway error: <code>{html_escape(gw_err)}</code>")
         await q.edit_message_text(
             (t(lang, "invoice_title", req_id=request_id, tokens=tokens, amount=amount, bank=html_escape(BANK_DETAILS)) + gw_block) if lang == "en" else (
-                f"🧾 <b>فاکتور شارژ VIP #{request_id}</b>\n\n"
+                f"<b>فاکتور 🧾 شارژ VIP #{request_id}</b>\n\n"
                 f"بسته: <b>{tokens} توکن</b>\nمبلغ قابل پرداخت: <b>{amount:,} ریال</b>\n(دقیقاً همین مبلغ را واریز کن تا سریع‌تر تأیید شود)\n\n"
-                f"💳 شماره کارت / اطلاعات واریز:\n<code>{html_escape(BANK_DETAILS)}</code>{gw_block}\n\n"
+                f"شماره 💳 کارت / اطلاعات واریز:\n<code>{html_escape(BANK_DETAILS)}</code>{gw_block}\n\n"
                 "پس از واریز، دکمه «بررسی وضعیت پرداخت» یا «پرداخت را انجام دادم» را بزن."
             ),
             parse_mode="HTML",
@@ -2653,7 +3169,7 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await q.answer(b(lang, "فاکتور یافت نشد.", "Invoice not found."), show_alert=True)
             return
         if req["status"] == "approved":
-            await q.answer(b(lang, "✅ این فاکتور قبلاً تأیید و شارژ شده است.", "✅ This invoice has already been approved and credited."), show_alert=True)
+            await q.answer(b(lang, "این ✅ فاکتور قبلاً تأیید و شارژ شده است.", "✅ This invoice has already been approved and credited."), show_alert=True)
             return
         if req["status"] in ("expired", "cancelled", "rejected"):
             await q.answer(b(lang, "این فاکتور منقضی یا لغو شده است.", "This invoice has expired or was cancelled."), show_alert=True)
@@ -2671,14 +3187,12 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             if cur.rowcount == 1:
                 tenths = int(req["tokens"]) * 10
-                c.execute("INSERT OR IGNORE INTO wallets(user_id) VALUES(?)", (user_id,))
-                c.execute("UPDATE wallets SET balance_tenths=balance_tenths+?, purchased_tenths=purchased_tenths+? WHERE user_id=?",
-                          (tenths, tenths, user_id))
-                c.execute("INSERT INTO wallet_transactions(user_id,delta_tenths,kind,description,created_at) VALUES(?,?,?,?,?)",
-                          (user_id, tenths, "purchase", f"پرداخت خودکار #{request_id} (Ref:{ref_id})", now_iso))
+                _wallet_credit_once(c, user_id, int(req["tokens"]),
+                                    f"پرداخت خودکار #{request_id} (Ref:{ref_id})",
+                                    f"payment:auto:{int(request_id)}")
         grant_referral_on_first_approval(user_id)
         await q.edit_message_text(
-            (f"✅ پرداخت خودکار فاکتور #{request_id} تأیید شد و <b>{req['tokens']} توکن</b> به کیف پولت اضافه شد.\nکد پیگیری: <code>{html_escape(ref_id)}</code>"
+            (f"پرداخت ✅ خودکار فاکتور #{request_id} تأیید شد و <b>{req['tokens']} توکن</b> به کیف پولت اضافه شد.\nکد پیگیری: <code>{html_escape(ref_id)}</code>"
              if lang != "en" else f"✅ Invoice #{request_id} was paid successfully. <b>{req['tokens']} tokens</b> were added to your wallet.\nReference: <code>{html_escape(ref_id)}</code>"),
             parse_mode="HTML",
             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(t(lang, "wallet_go_btn"), callback_data="wallet")], [InlineKeyboardButton(t(lang, "main_menu_btn"), callback_data="home")]]),
@@ -2696,14 +3210,14 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 return
         await q.edit_message_text(
             t(lang, "invoice_submitted", req_id=request_id),
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(b(lang, "👛 کیف پول", "👛 Wallet"), callback_data="wallet")], [InlineKeyboardButton(t(lang, "main_menu_btn"), callback_data="home")]])
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(b(lang, "کیف 👛 پول", "👛 Wallet"), callback_data="wallet")], [InlineKeyboardButton(t(lang, "main_menu_btn"), callback_data="home")]])
         )
         try:
             await context.application.bot.send_message(
                 chat_id=ADMIN_ID,
-                text=(f"💳 <b>اعلام پرداخت جدید</b>\nکاربر: <code>{req['user_id']}</code>\nدرخواست: #{request_id}\nبسته: {req['tokens']} توکن\nمبلغ: <b>{req['amount_rial']:,} ریال</b>\nشماره پیگیری دریافت نمی‌شود؛ واریز را در گردش حساب بررسی کن."),
+                text=(f"<b>اعلام 💳 پرداخت جدید</b>\nکاربر: <code>{req['user_id']}</code>\nدرخواست: #{request_id}\nبسته: {req['tokens']} توکن\nمبلغ: <b>{req['amount_rial']:,} ریال</b>\nشماره پیگیری دریافت نمی‌شود؛ واریز را در گردش حساب بررسی کن."),
                 parse_mode="HTML",
-                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("✅ تأیید و شارژ", callback_data=f"payment:approve:{request_id}"), InlineKeyboardButton("❌ رد", callback_data=f"payment:reject:{request_id}")]])
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("تأیید ✅ و شارژ", callback_data=f"payment:approve:{request_id}"), InlineKeyboardButton("رد ❌", callback_data=f"payment:reject:{request_id}")]])
             )
         except Exception:
             pass
@@ -2722,11 +3236,9 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 await q.answer(b(lang, "این درخواست هم‌زمان بررسی شده است.", "This request is being reviewed by another admin."),show_alert=True); return
             if decision == "approve":
                 tenths=int(req["tokens"])*10
-                c.execute("INSERT OR IGNORE INTO wallets(user_id) VALUES(?)",(req["user_id"],))
-                c.execute("UPDATE wallets SET balance_tenths=balance_tenths+?,purchased_tenths=purchased_tenths+? WHERE user_id=?",
-                          (tenths,tenths,req["user_id"]))
-                c.execute("INSERT INTO wallet_transactions(user_id,delta_tenths,kind,description,created_at) VALUES(?,?,?,?,?)",
-                          (req["user_id"],tenths,"purchase",f"تأیید پرداخت #{req_id}",datetime.now(timezone.utc).isoformat()))
+                _wallet_credit_once(c, int(req["user_id"]), int(req["tokens"]),
+                                    f"تأیید پرداخت #{req_id}",
+                                    f"payment:manual:{int(req_id)}")
         ref_bonus_user = None
         if decision == "approve":
             ref_bonus_user = grant_referral_on_first_approval(int(req["user_id"]))
@@ -2747,7 +3259,7 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except Exception:
             notify_err = "\n(ارسال پیام به کاربر ممکن نشد؛ ممکن است ربات را بلاک کرده باشد.)"
         if decision == "approve":
-            await q.edit_message_text(f"✅ پرداخت #{req_id} تأیید شد؛ {req['tokens']} توکن به کاربر {req['user_id']} اضافه شد.{notify_err}")
+            await q.edit_message_text(f"پرداخت ✅ #{req_id} تأیید شد؛ {req['tokens']} توکن به کاربر {req['user_id']} اضافه شد.{notify_err}")
         else:
             await q.edit_message_text(f"درخواست پرداخت #{req_id} رد شد.{notify_err}")
     elif action.startswith("payment:cancel:"):
@@ -2797,8 +3309,8 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         is_en = (lang == "en")
         back_kb = InlineKeyboardMarkup([[InlineKeyboardButton("↩️ Back to Admin" if is_en else "↩️ بازگشت به پنل مدیریت", callback_data="admin:refresh")]])
         ws_kb = InlineKeyboardMarkup([
-            [InlineKeyboardButton("🟢 Enable Globally" if is_en else "🟢 فعال کردن سراسری", callback_data="admin:ws_on"),
-             InlineKeyboardButton("🔴 Disable Globally" if is_en else "🔴 غیرفعال کردن سراسری", callback_data="admin:ws_off")],
+            [InlineKeyboardButton("🟢 Enable Globally" if is_en else "فعال 🟢 کردن سراسری", callback_data="admin:ws_on"),
+             InlineKeyboardButton("🔴 Disable Globally" if is_en else "غیرفعال 🔴 کردن سراسری", callback_data="admin:ws_off")],
             [InlineKeyboardButton("↩️ Back to Admin" if is_en else "↩️ بازگشت به پنل مدیریت", callback_data="admin:refresh")],
         ])
         if sub == "help":
@@ -2819,7 +3331,7 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         elif sub == "backup":
             path = await asyncio.to_thread(make_backup)
             await send_backup(context.application, path)
-            msg = ("✅ Backup created & sent: " if is_en else "✅ بک‌آپ ساخته و ارسال شد: ") + html_escape(path)
+            msg = ("✅ Backup created & sent: " if is_en else "بک‌آپ ✅ ساخته و ارسال شد: ") + html_escape(path)
             await q.edit_message_text(msg, parse_mode="HTML", reply_markup=back_kb)
         elif sub == "payments":
             with db() as c:
@@ -2832,12 +3344,12 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 await q.edit_message_text(note, reply_markup=back_kb)
                 for r in rows:
                     txt = (f"💳 Request #{r['id']} | User {r['user_id']}\n{r['tokens']} tokens | {r['amount_rial']:,} Rial"
-                           if is_en else f"💳 درخواست #{r['id']} | کاربر {r['user_id']}\n{r['tokens']} توکن | {r['amount_rial']:,} ریال")
+                           if is_en else f"درخواست 💳 #{r['id']} | کاربر {r['user_id']}\n{r['tokens']} توکن | {r['amount_rial']:,} ریال")
                     await q.message.reply_text(
                         txt,
                         reply_markup=InlineKeyboardMarkup([[
-                            InlineKeyboardButton("✅ Approve" if is_en else "✅ تأیید", callback_data=f"payment:approve:{r['id']}"),
-                            InlineKeyboardButton("❌ Reject" if is_en else "❌ رد", callback_data=f"payment:reject:{r['id']}")]]),
+                            InlineKeyboardButton("✅ Approve" if is_en else "تأیید ✅", callback_data=f"payment:approve:{r['id']}"),
+                            InlineKeyboardButton("❌ Reject" if is_en else "رد ❌", callback_data=f"payment:reject:{r['id']}")]]),
                     )
     elif action == "terms":
         await q.edit_message_text(terms_text(lang=lang), parse_mode="HTML", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(t(lang, "back_btn"), callback_data="home")]]))
@@ -2858,11 +3370,54 @@ DEFAULT_SYSTEM_PROMPT = (
 )
 SYSTEM_PROMPT = os.getenv("SYSTEM_PROMPT", "").strip() or DEFAULT_SYSTEM_PROMPT
 
-def with_system_prompt(history, lang="fa"):
+def with_system_prompt(history, lang="fa", assistant_mode="general"):
     prompt = SYSTEM_PROMPT.replace("{date}", datetime.now().strftime("%Y-%m-%d"))
     if lang == "en":
         prompt += "\n- IMPORTANT: The user selected English UI; reply in English unless they explicitly ask for Persian."
+    presets = {
+        "code": "Act as a senior software engineer. Inspect assumptions, produce maintainable secure code, explain important trade-offs, and include tests when useful.",
+        "translate": "Act as a professional translator. Preserve meaning, tone, formatting and terminology; do not add commentary unless asked.",
+        "writer": "Act as an expert editor and content writer. Match the requested audience, tone and format; prioritize clarity and originality.",
+        "analyst": "Act as a rigorous analyst. Separate facts from assumptions, show reasoning summaries, identify risks and quantify uncertainty.",
+    }
+    if assistant_mode in presets:
+        prompt += "\n\nACTIVE ASSISTANT MODE: " + presets[assistant_mode]
     return [{"role": "system", "content": prompt}] + list(history)
+
+def get_active_conversation(user_id: int, provider: str) -> str:
+    with db() as c:
+        row = c.execute(
+            "SELECT conversation_id FROM active_chat_conversations WHERE user_id=? AND provider=?",
+            (int(user_id), str(provider)),
+        ).fetchone()
+    return str(row["conversation_id"]) if row else "default"
+
+def set_active_conversation(user_id: int, provider: str, conversation_id: str):
+    with db() as c:
+        c.execute(
+            "INSERT INTO active_chat_conversations(user_id,provider,conversation_id,updated_at) VALUES(?,?,?,?) "
+            "ON CONFLICT(user_id,provider) DO UPDATE SET conversation_id=excluded.conversation_id,updated_at=excluded.updated_at",
+            (int(user_id), str(provider), str(conversation_id), datetime.now(timezone.utc).isoformat()),
+        )
+
+def load_chat_history(user_id: int, provider: str, conversation_id: str = "default", limit: int = 12):
+    with db() as c:
+        rows = c.execute(
+            "SELECT role,content FROM telegram_chat_history WHERE user_id=? AND provider=? AND conversation_id=? ORDER BY id DESC LIMIT ?",
+            (int(user_id), str(provider), str(conversation_id), max(1, min(30, int(limit)))),
+        ).fetchall()
+    return [{"role": row["role"], "content": row["content"]} for row in reversed(rows)]
+
+def save_chat_history(user_id: int, provider: str, history, conversation_id: str = "default"):
+    clean = [m for m in history if m.get("role") in ("user", "assistant") and isinstance(m.get("content"), str)]
+    clean = clean[-12:]
+    now = datetime.now(timezone.utc).isoformat()
+    with db() as c:
+        c.execute("DELETE FROM telegram_chat_history WHERE user_id=? AND provider=? AND conversation_id=?", (int(user_id), str(provider), str(conversation_id)))
+        c.executemany(
+            "INSERT INTO telegram_chat_history(user_id,provider,conversation_id,role,content,created_at) VALUES(?,?,?,?,?,?)",
+            [(int(user_id), str(provider), str(conversation_id), m["role"], m["content"][:24000], now) for m in clean],
+        )
 
 def trim_history(history, max_chars=24000, max_msgs=12):
     history[:] = history[-max_msgs:]
@@ -2999,13 +3554,13 @@ def fmt_tokens(x, lang="fa"):
     return f"{x:.1f}" if x < 10 else f"{x:,.0f}"
 
 def text_price_hint(model_id, lang="fa"):
-    if model_id not in KAYA_RATES_TOMAN_PER_M:
+    if kaya_model_rates(model_id) is None:
         return ""
     short = kaya_charge_tenths(model_id, 200, 150) / 10
     long_ = kaya_charge_tenths(model_id, 300, 1000) / 10
     if lang == "en":
         return f"💰 Est. cost ← Short: {fmt_tokens(short, lang='en')} tokens | Long (~1000 out): {fmt_tokens(long_, lang='en')} tokens"
-    return f"💰 هزینه تقریبی ← پاسخ کوتاه: {fmt_tokens(short)} توکن | پاسخ بلند (حدود ۱۰۰۰ توکن خروجی): {fmt_tokens(long_)} توکن"
+    return f"هزینه 💰 تقریبی ← پاسخ کوتاه: {fmt_tokens(short)} توکن | پاسخ بلند (حدود ۱۰۰۰ توکن خروجی): {fmt_tokens(long_)} توکن"
 
 def welcome_text(first_name="", lang="fa"):
     name = f" {first_name}" if first_name else ""
@@ -3020,26 +3575,31 @@ def welcome_text(first_name="", lang="fa"):
             "• 🎯 Flagship outputs with GPT-6.3 Astra & DeepSeek V4.1\n"
             "• 🎨 Image generation with Nano Banana 3 & Nano Banana 2 Lite\n"
             "• 🌐 Live web search (VIP text) & fair post-response settlement\n\n"
-            "📜 Terms & Privacy: /terms\n\n"
             "Choose a section below 👇"
         )
     return (
         f"سلام{name} 👋 به <b>Drn AI</b> (نسخه {BOT_VERSION}) خوش آمدی! ✨\n\n"
-        "🆓 <b>بخش رایگان</b>\n"
-        f"• مزیت: هدیه روزانه {FREE_TEXT_DAILY_LIMIT} پیام و {FREE_IMAGE_DAILY_LIMIT} تصویر برای شروع سریع.\n"
-        "• نقطه‌ضعف: سرعت کند، کیفیت پایین‌تر، صف انتظار و محدودیت روزانه.\n\n"
-        "👑 <b>بخش VIP — انتخاب حرفه‌ای‌ها</b>\n"
-        "• ⚡ سرعت بسیار بالاتر بدون صف و معطلی\n"
-        "• 🎯 کیفیت و دقت خروجی در سطح پرچم‌دار با GPT-6.3 Astra و DeepSeek V4.1\n"
-        "• 🎨 ساخت تصویر چشمگیر با Nano Banana 3 و Nano Banana 2 Lite\n"
-        "• 🌐 جست‌وجوی زنده وب (در متن VIP) و تسویه منصفانه فقط پس از پاسخ واقعی\n\n"
-        "🚀 <b>تفاوت را همین امروز حس کن:</b>\n"
-        "وقتی زمان و کیفیت برایت مهم است، VIP خروجی دقیق‌تر و سریع‌تری تحویل می‌دهد؛ بدون آبونمان اجباری و با برگشت خودکار رزرو در صورت خطا.\n\n"
-        "📜 قوانین و حریم خصوصی: /terms\n\n"
+        "<b>بخش 🆓 رایگان</b>\n"
+        f"• هدیه روزانه {FREE_TEXT_DAILY_LIMIT} پیام و {FREE_IMAGE_DAILY_LIMIT} تصویر برای شروع سریع.\n"
+        "• سرعت کند، کیفیت پایین‌تر، صف انتظار و محدودیت روزانه.\n\n"
+        "<b>بخش 👑 VIP — انتخاب حرفه‌ای‌ها</b>\n"
+        "• سرعت بسیار بالاتر بدون صف و معطلی ⚡\n"
+        "• کیفیت و دقت خروجی در سطح پرچم‌دار با GPT-6.3 Astra و DeepSeek V4.1 🎯\n"
+        "• ساخت تصویر چشمگیر با Nano Banana 3 و Nano Banana 2 Lite 🎨\n"
+        "• جست‌وجوی زنده وب (در متن VIP) و تسویه منصفانه فقط پس از پاسخ واقعی 🌐\n\n"
         "بخش دلخواهت را انتخاب کن یا برای فعال‌سازی VIP کیف پولت را شارژ کن 👇"
     )
 
+
 ANSWER_MARK = "\u2063"   # invisible marker: model answers are never rewritten by the name filter
+
+# Apply the Persian UI fix to all Telegram text/caption output paths.
+if not getattr(ExtBot, "_drn_fa_emoji_fix_installed", False):
+    _wrap = _install_fa_emoji_outbound_fix()
+    _wrap("send_message", text_pos=1, text_key="text")
+    _wrap("edit_message_text", text_pos=0, text_key="text")
+    _wrap("send_photo", text_pos=2, text_key="caption")
+    _wrap("edit_message_caption", text_pos=2, text_key="caption")
 HIDE_PROVIDER_NAMES_FOR_ADMIN = os.getenv("HIDE_PROVIDER_NAMES_FOR_ADMIN", "0").strip() == "1"
 
 _PROVIDER_URL_RE = re.compile(r"https?://[^\s\"'<>)]*(?:inferway|aihorde|apillmfree|kitani|kayaai)[^\s\"'<>)]*", re.I)
@@ -3090,6 +3650,34 @@ async def chat_with_failover(provider, messages, model, user_id, max_tokens, all
         raise first_error
 
 
+def vip_subscription_status(user_id: int, now=None):
+    now = now or datetime.now(timezone.utc)
+    with db() as c:
+        row = c.execute(
+            "SELECT user_id,plan_name,status,starts_at,expires_at,daily_limit_tenths,granted_by,source "
+            "FROM vip_subscriptions WHERE user_id=?",
+            (int(user_id),),
+        ).fetchone()
+    if not row:
+        return None
+    data = dict(row)
+    try:
+        expiry = datetime.fromisoformat(str(data["expires_at"]).replace("Z", "+00:00"))
+        if expiry.tzinfo is None:
+            expiry = expiry.replace(tzinfo=timezone.utc)
+        data["active"] = data["status"] == "active" and expiry > now
+    except Exception:
+        data["active"] = False
+    return data
+
+def vip_subscription_daily_limit_tenths(user_id: int) -> int:
+    if int(user_id) == ADMIN_ID:
+        return 0
+    subscription = vip_subscription_status(user_id)
+    if subscription and subscription["active"]:
+        return max(0, int(subscription["daily_limit_tenths"]))
+    return max(0, VIP_DAILY_LIMIT_TOKENS * 10)
+
 def vip_daily_tenths(user_id: int) -> int:
     with db() as c:
         r = c.execute("SELECT tenths FROM vip_daily_usage WHERE user_id=? AND day=?", (user_id, tehran_day())).fetchone()
@@ -3106,9 +3694,9 @@ def vip_daily_add(user_id: int, tenths: int):
         )
 
 def vip_daily_allowed(user_id: int, needed_tenths: int) -> tuple[bool, int]:
-    if user_id == ADMIN_ID or VIP_DAILY_LIMIT_TOKENS <= 0:
-        return True, VIP_DAILY_LIMIT_TOKENS * 10
-    limit_t = VIP_DAILY_LIMIT_TOKENS * 10
+    limit_t = vip_subscription_daily_limit_tenths(user_id)
+    if user_id == ADMIN_ID or limit_t <= 0:
+        return True, limit_t
     used_t = vip_daily_tenths(user_id)
     return (used_t + int(needed_tenths) <= limit_t), max(0, limit_t - used_t)
 
@@ -3132,10 +3720,10 @@ def redeem_promo_code(user_id: int, raw_code: str, lang: str = "fa") -> tuple[bo
         )
         if cur.rowcount != 1:
             return False, b(lang, "ظرفیت استفاده از این کد تخفیف تمام شده است.", "This promo code has reached its usage limit.")
-        c.execute("INSERT INTO promo_redemptions(code,user_id,redeemed_at) VALUES(?,?,?)", (code, user_id, now))
         tokens = int(row["tokens"])
-    wallet_add_tokens(user_id, tokens, f"کد تخفیف {code}")
-    return True, (f"✅ کد <b>{html_escape(code)}</b> اعمال شد و <b>{tokens} توکن</b> به کیف پولت اضافه شد."
+        c.execute("INSERT INTO promo_redemptions(code,user_id,redeemed_at) VALUES(?,?,?)", (code, user_id, now))
+        _wallet_credit_once(c, user_id, tokens, f"کد تخفیف {code}", f"promo:{code}:{int(user_id)}")
+    return True, (f"کد ✅ <b>{html_escape(code)}</b> اعمال شد و <b>{tokens} توکن</b> به کیف پولت اضافه شد."
                   if lang != "en" else f"✅ Promo code <b>{html_escape(code)}</b> applied. <b>{tokens} tokens</b> were added to your wallet.")
 
 def attach_referral(referred_user_id: int, referrer_user_id: int):
@@ -3164,7 +3752,9 @@ def grant_referral_on_first_approval(referred_user_id: int):
         )
         if cur.rowcount != 1:
             return None
-    wallet_add_tokens(referrer_id, REFERRAL_BONUS_TOKENS, f"پاداش معرفی کاربر {referred_user_id}")
+        _wallet_credit_once(c, referrer_id, REFERRAL_BONUS_TOKENS,
+                            f"پاداش معرفی کاربر {referred_user_id}",
+                            f"referral:{int(referred_user_id)}")
     return referrer_id
 
 def wallet_history_lines(user_id, limit=5, lang="fa"):
@@ -3212,8 +3802,155 @@ class DiscreetBot(ExtBot):
     async def answer_callback_query(self, callback_query_id, text=None, *args, **kwargs):
         return await super().answer_callback_query(callback_query_id, text, *args, **kwargs)
 
+def extract_document_text(filename: str, raw: bytes) -> str:
+    name = (filename or "").lower()
+    if name.endswith((".txt", ".md", ".csv", ".json", ".log")):
+        return raw.decode("utf-8-sig", errors="replace")
+    if name.endswith(".pdf"):
+        try:
+            from pypdf import PdfReader
+        except ImportError as exc:
+            raise RuntimeError("برای تحلیل PDF، بسته pypdf نصب نیست.") from exc
+        reader = PdfReader(io.BytesIO(raw))
+        pages = []
+        for page in reader.pages[:80]:
+            pages.append(page.extract_text() or "")
+        return "\\n".join(pages)
+    raise RuntimeError("قالب فایل پشتیبانی نمی‌شود. فایل TXT، PDF، MD، CSV یا JSON بفرست.")
+
+async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    message = update.effective_message
+    if not message or not message.photo:
+        return
+    uid = update.effective_user.id
+    lang = get_user_lang(uid, context)
+    provider = selected_provider(uid)
+    if provider == "kaya":
+        await message.reply_text("تحلیل تصویر با مدل پولی تا زمان یکپارچه‌شدن تسویهٔ چندپردازه‌ای فعال نیست؛ از مدل رایگانِ دارای قابلیت Vision استفاده کن.")
+        return
+    model = selected_model(uid, provider)
+    if model not in VISION_MODELS.get(provider, set()):
+        await message.reply_text(
+            "قابلیت تحلیل تصویر برای مدل فعال تأیید نشده است. مدیر باید مدل سازگار را در VISION_MODELS فایل .env مجاز کند."
+        )
+        return
+    if free_daily_left(uid, "text") <= 0 and uid != ADMIN_ID:
+        await message.reply_text(t(lang, "txt_free_limit", lim=FREE_TEXT_DAILY_LIMIT))
+        return
+    left = free_cooldown_left(context, uid, "text")
+    if left:
+        await message.reply_text(f"برای درخواست بعدی {left} ثانیه صبر کن.")
+        return
+    photo = message.photo[-1]
+    if int(photo.file_size or 0) > 4 * 1024 * 1024:
+        await message.reply_text("حجم تصویر بیش از ۴ مگابایت است.")
+        return
+    status = await message.reply_text("در حال بررسی تصویر…")
+    try:
+        tg_file = await context.bot.get_file(photo.file_id)
+        buffer = io.BytesIO()
+        await tg_file.download_to_memory(out=buffer)
+        raw = buffer.getvalue()
+        if len(raw) > 4 * 1024 * 1024:
+            raise RuntimeError("حجم تصویر بیش از حد مجاز است.")
+        encoded = base64.b64encode(raw).decode("ascii")
+        mime = "image/jpeg"
+        prompt = (message.caption or "").strip() or "این تصویر را با جزئیات توصیف و تحلیل کن."
+        conversation_id = context.user_data.setdefault("active_conversations", {}).get(provider) or get_active_conversation(uid, provider)
+        history = load_chat_history(uid, provider, conversation_id)
+        user_text = f"[تصویر پیوست شد] {prompt}"
+        vision_message = {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": prompt},
+                {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{encoded}"}},
+            ],
+        }
+        messages = with_system_prompt(history + [vision_message], lang=lang, assistant_mode=context.user_data.get("assistant_mode", "general"))
+        answer, usage, used_model, headers = await chat_completion(provider, messages, model=model, user_id=uid)
+        history.extend([{"role": "user", "content": user_text}, {"role": "assistant", "content": answer}])
+        trim_history(history)
+        save_chat_history(uid, provider, history, conversation_id)
+        record_usage(uid, provider, used_model, "vision", usage, "ok", detail="Telegram image analysis")
+        free_usage_add(uid, "text")
+        context.application.bot_data.setdefault("free_last_done", {})[("text", uid)] = time.time()
+        await status.edit_text(answer[:3900])
+    except Exception as exc:
+        record_usage(uid, provider, model, "vision", status="error", detail=str(exc))
+        await status.edit_text(f"تحلیل تصویر ناموفق بود: {html_escape(str(exc)[:700])}", parse_mode="HTML")
+
+async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    message = update.effective_message
+    if not message or not message.document:
+        return
+    doc = message.document
+    filename = doc.file_name or "upload.txt"
+    if int(doc.file_size or 0) > 8 * 1024 * 1024:
+        await message.reply_text("حجم فایل بیش از ۸ مگابایت است.")
+        return
+    if not filename.lower().endswith((".txt", ".md", ".csv", ".json", ".log", ".pdf")):
+        await message.reply_text("قالب فایل پشتیبانی نمی‌شود. TXT، PDF، MD، CSV، JSON یا LOG بفرست.")
+        return
+    status = await message.reply_text("در حال دریافت و استخراج متن فایل…")
+    try:
+        tg_file = await context.bot.get_file(doc.file_id)
+        buffer = io.BytesIO()
+        await tg_file.download_to_memory(out=buffer)
+        extracted = extract_document_text(filename, buffer.getvalue())
+        extracted = extracted.strip()
+        if not extracted:
+            raise RuntimeError("متن قابل استخراجی در فایل پیدا نشد.")
+        context.user_data["pending_document_context"] = {
+            "filename": filename,
+            "text": extracted[:30000],
+        }
+        await status.edit_text(
+            f"فایل «{html_escape(filename)}» دریافت شد و {len(extracted)} نویسه متن استخراج شد.\\n"
+            "حالا سؤال یا دستور تحلیل را بفرست؛ محتوای فایل به درخواست بعدی پیوست می‌شود.",
+            parse_mode="HTML",
+        )
+    except Exception as exc:
+        await status.edit_text(f"استخراج فایل ناموفق بود: {html_escape(str(exc)[:700])}", parse_mode="HTML")
+
 async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.message or not update.message.text:
+        return
+    if context.user_data.get("awaiting_support_ticket"):
+        context.user_data["awaiting_support_ticket"] = False
+        uid = update.effective_user.id
+        message_text = update.message.text.strip()
+        if len(message_text) < 5:
+            await update.message.reply_text("شرح مشکل کوتاه است؛ دوباره از بخش پشتیبانی اقدام کن.")
+            return
+        now = datetime.now(timezone.utc).isoformat()
+        with db() as c:
+            cur = c.execute(
+                "INSERT INTO support_tickets(user_id,subject,message,created_at,updated_at) VALUES(?,?,?,?,?)",
+                (uid, "گزارش کاربر تلگرام", message_text[:4000], now, now),
+            )
+            ticket_id = int(cur.lastrowid)
+        try:
+            await context.bot.send_message(ADMIN_ID, f"🎫 تیکت جدید #{ticket_id} از کاربر {uid}:\\n{html_escape(message_text[:3000])}", parse_mode="HTML")
+        except Exception:
+            logging.exception("Could not notify admin about support ticket")
+        await update.message.reply_text(f"تیکت پشتیبانی #{ticket_id} ثبت شد. پاسخ از همین ربات ارسال می‌شود.")
+        return
+    if context.user_data.get("awaiting_broadcast_message"):
+        context.user_data["awaiting_broadcast_message"] = False
+        if update.effective_user.id != ADMIN_ID:
+            return
+        draft = update.message.text.strip()
+        if not draft:
+            await update.message.reply_text("متن کمپین خالی است.")
+            return
+        context.user_data["broadcast_draft"] = draft[:4000]
+        await update.message.reply_text(
+            f"پیش‌نمایش کمپین برای {len(draft)} نویسه:\\n\\n{html_escape(draft[:3500])}\\n\\nارسال برای تمام کاربران ثبت‌شده؟",
+            parse_mode="HTML",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("✅ تأیید و ارسال", callback_data="broadcast:confirm"), InlineKeyboardButton("لغو", callback_data="broadcast:cancel")]
+            ]),
+        )
         return
     if context.user_data.get("awaiting_promo_code"):
         context.user_data["awaiting_promo_code"] = False
@@ -3270,6 +4007,13 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
     prompt = update.message.text.strip()
     if not prompt:
         return
+    attached_doc = context.user_data.pop("pending_document_context", None)
+    if attached_doc:
+        prompt = (
+            f"با استفاده از سند پیوست‌شده به درخواست من پاسخ بده. نام فایل: {attached_doc['filename']}\\n"
+            f"<DOCUMENT>\\n{attached_doc['text']}\\n</DOCUMENT>\\n\\n"
+            f"درخواست من: {prompt}"
+        )
     if mode == "image":
         image_provider = selected_image_provider(user_id)
         image_model = selected_image_model(user_id)
@@ -3286,7 +4030,7 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
             image_need = KAYA_IMAGE_MIN_TENTHS.get(image_model, KAYA_IMAGE_MIN_DEFAULT)
             ok_vip, rem_t = vip_daily_allowed(user_id, image_need)
             if not ok_vip:
-                await update.message.reply_text(t(lang, "vip_daily_cap", lim=VIP_DAILY_LIMIT_TOKENS, rem=rem_t/10) if lang == "en" else f"⛔ سقف مصرف روزانه VIP ({VIP_DAILY_LIMIT_TOKENS} توکن) پر شده است. باقی‌مانده امروز: {rem_t/10:.1f} توکن.")
+                await update.message.reply_text(t(lang, "vip_daily_cap", lim=VIP_DAILY_LIMIT_TOKENS, rem=rem_t/10) if lang == "en" else f"سقف ⛔ مصرف روزانه VIP ({VIP_DAILY_LIMIT_TOKENS} توکن) پر شده است. باقی‌مانده امروز: {rem_t/10:.1f} توکن.")
                 return
             if image_balance < image_need:
                 await update.message.reply_text(
@@ -3298,40 +4042,42 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     t(lang, "insufficient_bal"),
                     reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(t(lang, "wallet_buy_btn"), callback_data="wallet")]]))
                 return
-            status_msg = await update.message.reply_text(t(lang, "img_wait_paid"))
             image_reservation_open = True
+            status_msg = None
             try:
+                status_msg = await update.message.reply_text(t(lang, "img_wait_paid"))
                 async with KAYA_PAID_LOCK:
-                    before_total = await kaya_account_total_used()
+                    image_started_at = datetime.now(timezone.utc)
                     image_data, image_usage = await kaya_image_generate(prompt, image_model)
                     final_cost, img_src, img_note = await resolve_kaya_image_charge(
-                        user_id, image_model, image_usage, before_total)
+                        user_id, image_model, image_usage, started_at=image_started_at)
                 image_billed = False
                 if final_cost is None:
-                    wallet_refund(user_id, image_balance, "image", t(lang, "img_refund_nocost") if lang == "en" else "بازپرداخت تصویر؛ هزینه واقعی معتبر در پاسخ KayaAI موجود نبود", refund_key=f"img_nocost:{user_id}:{int(time.time())}:{image_model}")
+                    wallet_refund(user_id, image_balance, "image", t(lang, "img_refund_nocost") if lang == "en" else "بازپرداخت تصویر؛ هزینه واقعی معتبر در پاسخ KayaAI موجود نبود", refund_key=f"img_nocost:{user_id}:{time.time_ns()}:{image_model}")
                     image_reservation_open = False
                     final_cost = 0
                     await status_msg.edit_text(t(lang, "img_no_cost_info"))
                 else:
                     _, shortfall = wallet_settle(user_id, image_balance, final_cost, "image",
-                                  (t(lang, "img_settle_desc", model=image_model, src=img_src, tenths=final_cost, note=img_note) if lang == "en" else f"تسویه تصویر {image_model}; src={img_src}; wallet_tenths={final_cost}; {img_note}"))
+                                  (t(lang, "img_settle_desc", model=image_model, src=img_src, tenths=final_cost, note=img_note) if lang == "en" else f"تسویه تصویر {image_model}; src={img_src}; wallet_tenths={final_cost}; {img_note}"),
+                                  settlement_key=f"image:{user_id}:{int(image_started_at.timestamp() * 1000000)}")
+                    image_reservation_open = False
                     effective_sale = max(0, final_cost - shortfall)
                     vip_daily_add(user_id, effective_sale)
                     record_paid_ledger(user_id, "image", image_model, img_src, effective_sale, f"{img_note}; shortfall={shortfall}")
                     image_billed = True
-                    image_reservation_open = False
                 if image_data.startswith(("http://", "https://")):
-                    await update.message.reply_photo(photo=image_data, caption=(t(lang, "img_done_cap_short", model=short_model_name(image_model)) if lang == "en" else f"✅ تصویر تولید شد\nمدل: {short_model_name(image_model)}"))
+                    await update.message.reply_photo(photo=image_data, caption=(t(lang, "img_done_cap_short", model=short_model_name(image_model)) if lang == "en" else f"تصویر ✅ تولید شد\nمدل: {short_model_name(image_model)}"))
                 elif image_data.startswith("data:"):
                     import base64
                     from io import BytesIO
                     raw = base64.b64decode(image_data.split(",", 1)[1])
-                    await update.message.reply_photo(photo=BytesIO(raw), caption=f"✅ تصویر تولید شد\nمدل: {short_model_name(image_model)}")
+                    await update.message.reply_photo(photo=BytesIO(raw), caption=f"تصویر ✅ تولید شد\nمدل: {short_model_name(image_model)}")
                 else:
                     import base64
                     from io import BytesIO
                     raw = base64.b64decode(image_data)
-                    await update.message.reply_photo(photo=BytesIO(raw), caption=f"✅ تصویر تولید شد\nمدل: {short_model_name(image_model)}")
+                    await update.message.reply_photo(photo=BytesIO(raw), caption=f"تصویر ✅ تولید شد\nمدل: {short_model_name(image_model)}")
                 record_usage(user_id, "kaya", image_model, "image", image_usage if isinstance(image_usage, dict) else {}, "ok", detail=f"KayaAI image generation; billed={image_billed}; wallet_tenths={final_cost}")
                 await status_msg.delete()
                 if SHOW_COST_FOOTER and image_billed:
@@ -3339,9 +4085,15 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     await update.message.reply_text(t(lang, "cost_img_footer", cost=fmt_tokens(final_cost / 10), bal=fmt_tokens(bal / 10)))
             except Exception as e:
                 if image_reservation_open:
-                    wallet_refund(user_id, image_balance, "image", t(lang, "img_refund_err") if lang == "en" else "بازپرداخت تصویر ناموفق KayaAI", refund_key=f"img_err:{user_id}:{int(time.time())}:{image_model}")
+                    wallet_refund(user_id, image_balance, "image", t(lang, "img_refund_err") if lang == "en" else "بازپرداخت تصویر ناموفق KayaAI", refund_key=f"img_err:{user_id}:{time.time_ns()}:{image_model}")
                 record_usage(user_id, "kaya", image_model, "image", status="error", detail=str(e))
-                await status_msg.edit_text(t(lang, "img_err_refund", err=str(e)[:1400]))
+                try:
+                    if status_msg is not None:
+                        await status_msg.edit_text(t(lang, "img_err_refund", err=str(e)[:1400]))
+                    else:
+                        await update.message.reply_text(t(lang, "img_err_refund", err=str(e)[:1400]))
+                except Exception:
+                    logging.exception("Could not report paid image failure")
             return
         left = free_cooldown_left(context, user_id, "image")
         if left:
@@ -3349,7 +4101,7 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         if free_daily_left(user_id, "image") <= 0:
             await update.message.reply_text(
-                (t(lang, "img_free_limit", lim=FREE_IMAGE_DAILY_LIMIT) if lang == "en" else f"📅 سهمیه رایگان تصویر امروزت ({FREE_IMAGE_DAILY_LIMIT} تصویر) تمام شد و فردا ساعت ۰۰:۰۰ به وقت تهران تازه می‌شود.\nبرای ادامه می‌توانی از مدل‌های پولی تصویر استفاده کنی."),
+                (t(lang, "img_free_limit", lim=FREE_IMAGE_DAILY_LIMIT) if lang == "en" else f"سهمیه 📅 رایگان تصویر امروزت ({FREE_IMAGE_DAILY_LIMIT} تصویر) تمام شد و فردا ساعت ۰۰:۰۰ به وقت تهران تازه می‌شود.\nبرای ادامه می‌توانی از مدل‌های پولی تصویر استفاده کنی."),
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(t(lang, "wallet_buy_btn"), callback_data="wallet")]]))
             return
         context.user_data["_free_kind"] = "image"
@@ -3379,10 +4131,10 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await status_msg.edit_text(t(lang, "img_free_pending", job_id=e.job_id) if lang == "en" else "⏳ تصویر هنوز در صف یا پردازش است.\nدرخواست را دوباره نفرست؛ برای پیگیری /jobs را بزن.\nشناسه: " + e.job_id)
         except HordeFailedError as e:
             record_usage(user_id, "horde", "auto-top-7", "image", status="error", detail=f"job={e.job_id}; {str(e)}")
-            await status_msg.edit_text(t(lang, "img_free_failed", err=str(e)[:1200], job_id=e.job_id) if lang == "en" else "⚠️ تولید تصویر کامل نشد.\n" + str(e)[:1200] + f"\nشناسه: {e.job_id}")
+            await status_msg.edit_text(t(lang, "img_free_failed", err=str(e)[:1200], job_id=e.job_id) if lang == "en" else "تولید ⚠️ تصویر کامل نشد.\n" + str(e)[:1200] + f"\nشناسه: {e.job_id}")
         except Exception as e:
             record_usage(user_id, "horde", "auto-top-7", "image", status="error", detail=str(e))
-            await status_msg.edit_text(t(lang, "img_free_err", err=str(e)[:1200]) if lang == "en" else "⚠️ مشکل در ارسال یا دریافت تصویر:\n" + str(e)[:1200])
+            await status_msg.edit_text(t(lang, "img_free_err", err=str(e)[:1200]) if lang == "en" else "مشکل ⚠️ در ارسال یا دریافت تصویر:\n" + str(e)[:1200])
         return
 
     provider = selected_provider(user_id)
@@ -3397,8 +4149,8 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if provider == "kaya" and context.user_data.get("text_tier") == "paid":
         # Reserve a conservative amount for the current prompt/history plus the enforced output cap.
         model_for_reserve = selected_model(user_id, provider)
-        if model_for_reserve not in KAYA_RATES_TOMAN_PER_M:
-            await update.message.reply_text(t(lang, "txt_no_rate_msg") if lang == "en" else "⛔ برای این مدل تعرفه معتبر تعریف نشده است؛ درخواست ارسال نشد.")
+        if kaya_model_rates(model_for_reserve) is None:
+            await update.message.reply_text(t(lang, "txt_no_rate_msg") if lang == "en" else "برای ⛔ این مدل تعرفه معتبر تعریف نشده است؛ درخواست ارسال نشد.")
             return
         estimate_input = max(1, (sum(len(str(m.get("content", ""))) for m in context.user_data.get("history", {}).get(provider, [])) + len(prompt) + len(SYSTEM_PROMPT) + 2) // 2)
         balance_now = int(wallet_balance(user_id)["balance_tenths"])
@@ -3406,13 +4158,13 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if out_cap < PAID_TEXT_MIN_OUTPUT_TOKENS:
             need = math.ceil(kaya_charge_tenths(model_for_reserve, estimate_input, PAID_TEXT_MIN_OUTPUT_TOKENS) / 10)
             await update.message.reply_text(
-                (t(lang, "txt_min_bal_msg", need=need) if lang == "en" else f"⛔ موجودی کافی نیست؛ برای این مدل حداقل {need} توکن لازم است.\nاز کیف پول توکن بخر؛ نیازی به کلید نیست."),
+                (t(lang, "txt_min_bal_msg", need=need) if lang == "en" else f"موجودی ⛔ کافی نیست؛ برای این مدل حداقل {need} توکن لازم است.\nاز کیف پول توکن بخر؛ نیازی به کلید نیست."),
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(t(lang, "wallet_buy_btn"), callback_data="wallet")]]))
             return
         reserve_tenths = kaya_charge_tenths(model_for_reserve, estimate_input, out_cap)
         ok_vip, rem_t = vip_daily_allowed(user_id, reserve_tenths)
         if not ok_vip:
-            await update.message.reply_text(f"⛔ سقف مصرف روزانه VIP ({VIP_DAILY_LIMIT_TOKENS} توکن) پر شده است. باقی‌مانده امروز: {rem_t/10:.1f} توکن.")
+            await update.message.reply_text(f"سقف ⛔ مصرف روزانه VIP ({VIP_DAILY_LIMIT_TOKENS} توکن) پر شده است. باقی‌مانده امروز: {rem_t/10:.1f} توکن.")
             return
         if not wallet_reserve(user_id, reserve_tenths, "text", (t(lang, "txt_reserve_desc", model=model_for_reserve) if lang == "en" else f"رزرو موقت متن KayaAI؛ مدل={model_for_reserve}")):
             await update.message.reply_text(
@@ -3428,48 +4180,75 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         if free_daily_left(user_id, "text") <= 0:
             await update.message.reply_text(
-                (t(lang, "txt_free_limit", lim=FREE_TEXT_DAILY_LIMIT) if lang == "en" else f"📅 سهمیه رایگان امروزت ({FREE_TEXT_DAILY_LIMIT} پیام) تمام شد و فردا ساعت ۰۰:۰۰ به وقت تهران تازه می‌شود.\nبرای ادامه می‌توانی از مدل‌های پولی استفاده کنی."),
+                (t(lang, "txt_free_limit", lim=FREE_TEXT_DAILY_LIMIT) if lang == "en" else f"سهمیه 📅 رایگان امروزت ({FREE_TEXT_DAILY_LIMIT} پیام) تمام شد و فردا ساعت ۰۰:۰۰ به وقت تهران تازه می‌شود.\nبرای ادامه می‌توانی از مدل‌های پولی استفاده کنی."),
                 reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(t(lang, "wallet_buy_btn"), callback_data="wallet")]]))
             return
         context.user_data["_free_kind"] = "text"
     histories = context.user_data.setdefault("history", {})
-    history = histories.setdefault(provider, [])
+    history_provider = provider
+    active_conversations = context.user_data.setdefault("active_conversations", {})
+    conversation_id = active_conversations.get(history_provider, "default")
+    history = load_chat_history(user_id, history_provider, conversation_id)
+    histories[history_provider] = history
     history.append({"role": "user", "content": prompt})
     trim_history(history)
     ws_active_txt = ""
     if mode == "text" and provider == "kaya" and context.user_data.get("text_tier") == "paid" and should_use_paid_web_search(prompt, {**context.user_data, "_bot_ws_override": context.application.bot_data.get("paid_web_search_enabled_override")}):
         ws_active_txt = t(lang, "ws_active")
-    status_msg = await update.message.reply_text(t(lang, "preparing_reply", model=short_model_name(selected_model(user_id, provider)), ws=ws_active_txt))
     active_model = selected_model(user_id, provider)
     paid_lock_held = False
-    if paid_text_reserved:
-        await KAYA_PAID_LOCK.acquire()
-        paid_lock_held = True
     req_started = datetime.now(timezone.utc)
     web_hits = []
-    messages_to_send = with_system_prompt(history, lang=lang)
-    context.user_data["_bot_ws_override"] = context.application.bot_data.get("paid_web_search_enabled_override")
-    if mode == "text" and paid_text_reserved and provider == "kaya" and context.user_data.get("text_tier") == "paid" and should_use_paid_web_search(prompt, context.user_data):
-        web_hits = await perform_paid_web_search(prompt)
-        if web_hits:
-            messages_to_send = [messages_to_send[0], build_web_search_context_message(prompt, web_hits)] + messages_to_send[1:]
+    status_msg = None
+    try:
+        status_msg = await update.message.reply_text(t(lang, "preparing_reply", model=short_model_name(active_model), ws=ws_active_txt))
+        if paid_text_reserved:
+            await KAYA_PAID_LOCK.acquire()
+            paid_lock_held = True
+        messages_to_send = with_system_prompt(history, lang=lang, assistant_mode=context.user_data.get("assistant_mode", "general"))
+        context.user_data["_bot_ws_override"] = context.application.bot_data.get("paid_web_search_enabled_override")
+        if mode == "text" and paid_text_reserved and provider == "kaya" and context.user_data.get("text_tier") == "paid" and should_use_paid_web_search(prompt, context.user_data):
+            web_hits = await perform_paid_web_search(prompt)
+            if web_hits:
+                messages_to_send = [messages_to_send[0], build_web_search_context_message(prompt, web_hits)] + messages_to_send[1:]
+    except Exception as preflight_error:
+        if paid_text_reserved:
+            wallet_refund(user_id, reserve_tenths, "text", "بازپرداخت خطای آماده‌سازی درخواست پولی",
+                          refund_key=f"txt_preflight:{user_id}:{int(req_started.timestamp() * 1000000)}:{active_model}")
+            paid_text_reserved = False
+        if paid_lock_held:
+            KAYA_PAID_LOCK.release()
+            paid_lock_held = False
+        if history and history[-1].get("role") == "user":
+            history.pop()
+        record_usage(user_id, provider, active_model, "text", status="error", detail=f"preflight: {preflight_error}")
+        try:
+            if status_msg:
+                await status_msg.edit_text(t(lang, "err_prefix", msg=str(preflight_error)[:2000]))
+            else:
+                await update.message.reply_text(t(lang, "err_prefix", msg=str(preflight_error)[:2000]))
+        except Exception:
+            logging.exception("Could not report paid request preflight failure")
+        return
     try:
         answer, usage, model, response_headers, provider = await chat_with_failover(provider, messages_to_send, active_model, user_id, paid_max_tokens, not paid_text_reserved)
         history.append({"role": "assistant", "content": answer})
         trim_history(history)
+        save_chat_history(user_id, history_provider, history, conversation_id)
         if paid_text_reserved:
             actual_tenths, bill_src, bill_note = await resolve_kaya_charge(
                 user_id, active_model, usage, req_started, usage.get("_response_id"))
             if actual_tenths is None:
-                wallet_refund(user_id, reserve_tenths, "text", "بازپرداخت متن؛ هزینه واقعی یا usage معتبر موجود نبود", refund_key=f"txt_nocost:{user_id}:{int(req_started.timestamp())}:{active_model}")
+                wallet_refund(user_id, reserve_tenths, "text", "بازپرداخت متن؛ هزینه واقعی یا usage معتبر موجود نبود", refund_key=f"txt_nocost:{user_id}:{int(req_started.timestamp() * 1000000)}:{active_model}")
                 paid_text_reserved = False
                 raise RuntimeError("اطلاعات هزینه این پاسخ دریافت نشد؛ هزینه‌ای کسر نشد و رزرو آزاد شد.")
             _, shortfall = wallet_settle(user_id, reserve_tenths, actual_tenths, "text",
-                          f"تسویه هزینه متن {active_model}; src={bill_src}; wallet_tenths={actual_tenths}; {bill_note}")
+                          f"تسویه هزینه متن {active_model}; src={bill_src}; wallet_tenths={actual_tenths}; {bill_note}",
+                          settlement_key=f"text:{user_id}:{int(req_started.timestamp() * 1000000)}")
+            paid_text_reserved = False
             effective_sale = max(0, actual_tenths - shortfall)
             vip_daily_add(user_id, effective_sale)
             record_paid_ledger(user_id, "text", active_model, bill_src, effective_sale, f"{bill_note}; shortfall={shortfall}")
-            paid_text_reserved = False
             if paid_lock_held:
                 KAYA_PAID_LOCK.release()
                 paid_lock_held = False
@@ -3508,7 +4287,7 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
             free_usage_add(user_id, "text")
     except Exception as e:
         if paid_text_reserved:
-            wallet_refund(user_id, reserve_tenths, "text", "بازپرداخت پیام متنی ناموفق KayaAI", refund_key=f"txt_err:{user_id}:{int(req_started.timestamp())}:{active_model}")
+            wallet_refund(user_id, reserve_tenths, "text", "بازپرداخت پیام متنی ناموفق KayaAI", refund_key=f"txt_err:{user_id}:{int(req_started.timestamp() * 1000000)}:{active_model}")
         # Remove the failed user turn so it does not poison future context.
         if history and history[-1].get("role") == "user":
             history.pop()
@@ -3587,8 +4366,14 @@ async def jobs_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except Exception as e:
             await update.message.reply_text(t(lang, "jobs_err", job_id=job_id, err=str(e)[:700]))
 async def reset(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    lang = get_user_lang(update.effective_user.id, context) if update.effective_user else "fa"
-    context.user_data["history"] = {}
+    uid = update.effective_user.id
+    lang = get_user_lang(uid, context) if update.effective_user else "fa"
+    provider = selected_provider(uid)
+    conversation_id = context.user_data.setdefault("active_conversations", {}).get(provider) or get_active_conversation(uid, provider)
+    context.user_data.setdefault("history", {})[provider] = []
+    with db() as c:
+        c.execute("DELETE FROM telegram_chat_history WHERE user_id=? AND provider=? AND conversation_id=?",
+                  (uid, provider, conversation_id))
     await update.message.reply_text(t(lang, "reset_done"))
 
 
@@ -3657,25 +4442,30 @@ ADMIN_COMMANDS_HELP = [
     ("/help_admin", "راهنمای کامل دستورات مدیریت", "نمایش فهرست تمام دستورات و قابلیت‌های مدیریت همراه با توضیح کاربرد هر کدام."),
     ("/payments", "بررسی پرداخت‌های در انتظار", "نمایش فاکتورهای شارژ کیف پول با وضعیت review همراه با دکمه‌های تأیید و رد."),
     ("/profit", "گزارش مالی و سود", "نمایش مجموع واریز تأییدشده، موجودی کل کیف پول‌ها، خرید/مصرف، سود ثبت‌شده، هزینه تخمینی ارائه‌دهنده و تعداد تراکنش‌ها."),
+    ("/daily", "گزارش روزانه عملکرد و مالی", "گزارش ۱ تا ۳۰ روزه تعداد درخواست‌ها، موفق/خطا، فروش، سود، هزینه واقعی ثبت‌شده و مدل‌های پرتکرار."),
+    ("/vip_grant", "فعال‌سازی/تمدید اشتراک VIP", "قالب: /vip_grant USER_ID DAYS DAILY_LIMIT_TOKENS [PLAN]؛ سقف روزانه مصرف VIP را تعیین می‌کند و هزینه واقعی هر درخواست جداگانه از کیف پول کسر می‌شود."),
+    ("/vip_revoke", "لغو اشتراک VIP", "قالب: /vip_revoke USER_ID؛ دسترسی اشتراک را لغو می‌کند."),
     ("/ledger", "دفتر تراکنش‌های پولی", "نمایش ۱۰ تراکنش اخیر دفتر پولی VIP شامل نوع، مدل، منبع محاسبه هزینه، مبلغ فروش و سود."),
     ("/reconcile", "حسابرسی و تطبیق مالی", "بررسی کیف پول‌های منفی، کلیدهای بازپرداخت تکراری و تفکیک فروش و سود بر اساس منبع هزینه."),
     ("/promo", "ساخت کد تخفیف", "ساخت یا فعال‌سازی کد هدیه/تخفیف کیف پول. قالب: /promo CODE TOKENS [MAX_USES]"),
     ("/backup", "بک‌آپ فوری دیتابیس", "ایجاد نسخه پشتیبان SQLite از دیتابیس فعلی و ارسال فایل آن به ادمین."),
     ("/websearch", "تنظیمات جست‌وجوی وب VIP", "نمایش یا تغییر وضعیت PAID_WEB_SEARCH_ENABLED و حالت‌های جست‌وجوی وب در پنل مدیریت."),
-    ("/health", "وضعیت سلامت سیستم", "بررسی سریع وضعیت دیتابیس، درگاه پرداخت، صف فاکتورها و سن آخرین بک‌آپ."),
+    ("/health", "وضعیت سلامت سیستم", "بررسی دیتابیس، درگاه، کیف پول منفی، سن بک‌آپ و نرخ موفقیت/خطای ۲۴ ساعته هر ارائه‌دهنده."),
+    ("/tickets", "تیکت‌های پشتیبانی", "فهرست تیکت‌های باز کاربران؛ پاسخ با /ticket_reply ID متن."),
+    ("/broadcast", "ارسال کمپین", "ارسال پیام همگانی با پیش‌نمایش و تأیید نهایی؛ فقط مدیر مجاز است."),
 ]
 
 def admin_panel_keyboard(lang="fa"):
     is_en = (lang == "en")
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("📖 Admin Commands Guide" if is_en else "📖 راهنمای کامل دستورات مدیریت", callback_data="admin:help")],
-        [InlineKeyboardButton("🔄 Refresh Stats" if is_en else "🔄 تازه‌سازی آمار", callback_data="admin:refresh"),
-         InlineKeyboardButton("💳 Payments" if is_en else "💳 پرداخت‌ها", callback_data="admin:payments")],
-        [InlineKeyboardButton("📊 Profit" if is_en else "📊 گزارش سود", callback_data="admin:profit"),
-         InlineKeyboardButton("🧮 Reconcile" if is_en else "🧮 حسابرسی", callback_data="admin:reconcile")],
-        [InlineKeyboardButton("🌐 VIP Web" if is_en else "🌐 وب VIP", callback_data="admin:websearch"),
-         InlineKeyboardButton("📒 Ledger" if is_en else "📒 دفتر پولی", callback_data="admin:ledger"),
-         InlineKeyboardButton("💾 Backup" if is_en else "💾 بک‌آپ فوری", callback_data="admin:backup")],
+        [InlineKeyboardButton("📖 Admin Commands Guide" if is_en else "راهنمای 📖 کامل دستورات مدیریت", callback_data="admin:help")],
+        [InlineKeyboardButton("🔄 Refresh Stats" if is_en else "تازه‌سازی 🔄 آمار", callback_data="admin:refresh"),
+         InlineKeyboardButton("💳 Payments" if is_en else "پرداخت‌ها 💳", callback_data="admin:payments")],
+        [InlineKeyboardButton("📊 Profit" if is_en else "گزارش 📊 سود", callback_data="admin:profit"),
+         InlineKeyboardButton("🧮 Reconcile" if is_en else "حسابرسی 🧮", callback_data="admin:reconcile")],
+        [InlineKeyboardButton("🌐 VIP Web" if is_en else "وب 🌐 VIP", callback_data="admin:websearch"),
+         InlineKeyboardButton("📒 Ledger" if is_en else "دفتر 📒 پولی", callback_data="admin:ledger"),
+         InlineKeyboardButton("💾 Backup" if is_en else "بک‌آپ 💾 فوری", callback_data="admin:backup")],
         [InlineKeyboardButton(t(lang, "main_menu_btn"), callback_data="home")],
     ])
 
@@ -3685,13 +4475,18 @@ def admin_commands_help_text(lang="fa"):
         f"📖 <b>{'Admin Commands & Features Guide' if is_en else 'راهنمای کامل دستورات و قابلیت‌های مدیریت'} (v{BOT_VERSION})</b>",
         "",
     ]
+    # Keep every command as its own readable paragraph in Telegram.
     for cmd, title, desc in ADMIN_COMMANDS_HELP:
         lines.append(f"• <code>{html_escape(cmd)}</code> — <b>{html_escape(title)}</b>\n  {html_escape(desc)}")
+        lines.append("")
+
     lines.extend([
+        "⚙️ <b>Background Jobs:</b>" if is_en else "<b>قابلیت‌های ⚙️ خودکار پس‌زمینه:</b>",
         "",
-        "⚙️ <b>Background Jobs:</b>" if is_en else "⚙️ <b>قابلیت‌های خودکار پس‌زمینه:</b>",
         "• Daily automated database backup to admin." if is_en else "• بک‌آپ خودکار روزانه و ارسال به ادمین (در صورت فعال بودن).",
+        "",
         "• Credit monitoring & low-balance alerts." if is_en else "• پایش اعتبار KayaAI و هشدار کمبود اعتبار.",
+        "",
         "• Pending payment reminders & expired data cleanup." if is_en else "• یادآوری پرداخت‌های در انتظار بررسی و پاک‌سازی داده‌های منقضی.",
     ])
     return "\n".join(lines)
@@ -3702,7 +4497,7 @@ def _websearch_admin_html(context=None, lang="fa") -> str:
     enabled = bool(PAID_WEB_SEARCH_ENABLED)
     if context is not None and "paid_web_search_enabled_override" in context.application.bot_data:
         enabled = bool(context.application.bot_data["paid_web_search_enabled_override"])
-    status_txt = ("🟢 Enabled" if enabled else "🔴 Disabled") if is_en else ("🟢 فعال" if enabled else "🔴 غیرفعال")
+    status_txt = ("🟢 Enabled" if enabled else "🔴 Disabled") if is_en else ("فعال 🟢" if enabled else "غیرفعال 🔴")
     return (
         f"🌐 <b>{'VIP Web Search Settings' if is_en else 'تنظیمات جست‌وجوی وب VIP'} (v{BOT_VERSION})</b>\n\n"
         f"• {'Global status' if is_en else 'وضعیت کلی'}: <b>{status_txt}</b>\n"
@@ -3721,6 +4516,8 @@ def _admin_stats_text(lang="fa"):
         month = c.execute("SELECT COUNT(*) FROM bot_users WHERE last_seen >= ?", (now - 30 * 86400,)).fetchone()[0]
         requests = c.execute("SELECT COUNT(*) FROM usage").fetchone()[0]
         pending_payments = c.execute("SELECT COUNT(*) FROM payment_requests WHERE status='review'").fetchone()[0]
+        open_tickets = c.execute("SELECT COUNT(*) FROM support_tickets WHERE status='open'").fetchone()[0]
+        feedback = c.execute("SELECT COUNT(*), ROUND(AVG(rating),2) FROM user_feedback").fetchone()
         rows = c.execute("""
             SELECT u.user_id, u.username, u.first_name, u.last_seen,
                    COUNT(x.id) AS requests
@@ -3750,8 +4547,10 @@ def _admin_stats_text(lang="fa"):
         f"🗓 {'Active 30d' if is_en else 'فعال در ۳۰ روز اخیر'}: {month}",
         f"📨 {'Total requests' if is_en else 'کل درخواست‌های ثبت‌شده'}: {requests}",
         f"💳 {'Pending payments' if is_en else 'پرداخت‌های در انتظار بررسی'}: {pending_payments}",
+        f"🎫 {'Open support tickets' if is_en else 'تیکت‌های باز پشتیبانی'}: {open_tickets}",
+        f"⭐ {'Feedback count / average' if is_en else 'تعداد بازخورد / میانگین امتیاز'}: {feedback[0]} / {feedback[1] or 0}",
         "",
-        "👤 Recent users:" if is_en else "👤 آخرین کاربران:",
+        "👤 Recent users:" if is_en else "آخرین 👤 کاربران:",
     ]
     for i, r in enumerate(rows, 1):
         name = r["first_name"] or ("No name" if is_en else "بدون نام")
@@ -3784,14 +4583,14 @@ def _profit_report_html(lang="fa"):
             f"🧾 Paid requests: {ledger_row[0]}"
         )
     return (
-        f"📊 <b>گزارش مالی و سود (v{BOT_VERSION})</b>\n\n"
-        f"💵 مجموع واریز تأییدشده: <b>{int(approved_rial):,} ریال</b>\n"
-        f"🪙 موجودی کل کیف پول کاربران: <b>{wallet_row[0]/10:.1f} توکن</b>\n"
-        f"➕ مجموع توکن خریداری‌شده: <b>{wallet_row[1]/10:.1f} توکن</b>\n"
-        f"➖ مجموع مصرف ثبت‌شده: <b>{wallet_row[2]/10:.1f} توکن</b>\n"
-        f"📈 سود ثبت‌شده ({PROFIT_MODE} {PROFIT_PERCENT:.0f}%): <b>{ledger_row[2]/10:.1f} توکن</b>\n"
-        f"🏦 هزینه تخمینی ارائه‌دهنده: <b>{ledger_row[3]:,.0f} تومان</b>\n"
-        f"🧾 تعداد درخواست‌های پولی ثبت‌شده: {ledger_row[0]}"
+        f"<b>گزارش 📊 مالی و سود (v{BOT_VERSION})</b>\n\n"
+        f"مجموع 💵 واریز تأییدشده: <b>{int(approved_rial):,} ریال</b>\n"
+        f"موجودی 🪙 کل کیف پول کاربران: <b>{wallet_row[0]/10:.1f} توکن</b>\n"
+        f"مجموع ➕ توکن خریداری‌شده: <b>{wallet_row[1]/10:.1f} توکن</b>\n"
+        f"مجموع ➖ مصرف ثبت‌شده: <b>{wallet_row[2]/10:.1f} توکن</b>\n"
+        f"سود 📈 ثبت‌شده ({PROFIT_MODE} {PROFIT_PERCENT:.0f}%): <b>{ledger_row[2]/10:.1f} توکن</b>\n"
+        f"هزینه 🏦 تخمینی ارائه‌دهنده: <b>{ledger_row[3]:,.0f} تومان</b>\n"
+        f"تعداد 🧾 درخواست‌های پولی ثبت‌شده: {ledger_row[0]}"
     )
 
 def _reconcile_report_html(lang="fa"):
@@ -3839,7 +4638,7 @@ def _ledger_report_html(lang="fa"):
 async def show_admin_panel(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
     if not user or user.id != ADMIN_ID:
-        await update.effective_message.reply_text("⛔ دسترسی غیرمجاز.")
+        await update.effective_message.reply_text("دسترسی ⛔ غیرمجاز.")
         return
 
     now = time.time()
@@ -3881,16 +4680,16 @@ async def show_admin_panel(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return f"{seconds // 86400} روز پیش"
 
     lines = [
-        "🔐 پنل مدیریت ربات",
+        "پنل 🔐 مدیریت ربات",
         "",
-        f"👥 کل کاربران ثبت‌شده: {total}",
-        f"🟢 فعال در ۲۴ ساعت اخیر: {day}",
-        f"📅 فعال در ۷ روز اخیر: {week}",
-        f"🗓 فعال در ۳۰ روز اخیر: {month}",
-        f"📨 کل درخواست‌های ثبت‌شده: {requests}",
-        f"💳 پرداخت‌های در انتظار بررسی: {pending_payments}",
+        f"کل 👥 کاربران ثبت‌شده: {total}",
+        f"فعال 🟢 در ۲۴ ساعت اخیر: {day}",
+        f"فعال 📅 در ۷ روز اخیر: {week}",
+        f"فعال 🗓 در ۳۰ روز اخیر: {month}",
+        f"کل 📨 درخواست‌های ثبت‌شده: {requests}",
+        f"پرداخت‌های 💳 در انتظار بررسی: {pending_payments}",
         "",
-        "👤 آخرین کاربران:"
+        "آخرین 👤 کاربران:"
     ]
 
     for i, r in enumerate(rows, 1):
@@ -3918,7 +4717,7 @@ async def help_admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
     await update.effective_message.reply_text(
         admin_commands_help_text(lang=lang),
         parse_mode="HTML",
-        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔐 Admin Panel" if lang == "en" else "🔐 پنل مدیریت", callback_data="admin:refresh")]]),
+        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔐 Admin Panel" if lang == "en" else "پنل 🔐 مدیریت", callback_data="admin:refresh")]]),
     )
 
 async def admin_panel(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -3952,24 +4751,24 @@ def terms_text(lang="fa"):
             "Telegram ID/username, usage stats, and wallet transactions are kept for support and auditing. "
             f"Free image prompts are retained up to {PROMPT_KEEP_DAYS} days.\n\n"
             "🔹 <b>Chat Privacy</b>\n"
-            "Chat history is kept in memory only and cleared with /reset or restart. Do not send passwords or sensitive data.\n\n"
+            "Conversation history is stored in the local SQLite database, separated by Telegram user and conversation. Use /reset to clear the active conversation or contact support for data deletion. Do not send passwords or sensitive data.\n\n"
             "🔹 <b>Acceptable Use</b>\n"
             "Abuse or illegal activity may result in account suspension.\n\n"
             f"💬 <b>Support:</b> {SUPPORT_CONTACT}"
         )
     return (
-        "📜 <b>قوانین، شفافیت مالی و حریم خصوصی Drn AI</b>\n\n"
-        "🔹 <b>شفافیت در پرداخت و کسر هزینه</b>\n"
+        "<b>قوانین، 📜 شفافیت مالی و حریم خصوصی Drn AI</b>\n\n"
+        "<b>شفافیت 🔹 در پرداخت و کسر هزینه</b>\n"
         "هزینه مدل‌های VIP بر اساس مصرف واقعی محاسبه می‌شود؛ در صورت خطا یا عدم دریافت پاسخ، مبلغ رزروشده بازمی‌گردد. "
         f"{REFUND_POLICY}\n\n"
-        "🔹 <b>اطلاعات ذخیره‌شده</b>\n"
+        "<b>اطلاعات 🔹 ذخیره‌شده</b>\n"
         "شناسه و نام کاربری تلگرام، آمار مصرف، موجودی و تراکنش‌های کیف پول برای پشتیبانی و حسابرسی نگهداری می‌شوند. "
         f"متن درخواست تصویر رایگان حداکثر {PROMPT_KEEP_DAYS} روز ذخیره می‌شود.\n\n"
-        "🔹 <b>حریم خصوصی گفت‌وگوها</b>\n"
-        "تاریخچه چت فقط در حافظه موقت نگهداری می‌شود و با /reset یا ری‌استارت پاک می‌گردد. از ارسال رمز عبور، کارت بانکی یا اطلاعات حساس خودداری کن.\n\n"
-        "🔹 <b>شرایط استفاده</b>\n"
+        "<b>حریم 🔹 خصوصی گفت‌وگوها</b>\n"
+        "تاریخچه گفت‌وگو در دیتابیس محلی SQLite ذخیره می‌شود و بر اساس شناسه کاربر و گفت‌وگو جداست. دستور /reset گفت‌وگوی فعال را پاک می‌کند؛ برای درخواست حذف سایر داده‌ها با پشتیبانی تماس بگیر. از ارسال رمز عبور، اطلاعات کارت بانکی یا داده حساس خودداری کن.\n\n"
+        "<b>شرایط 🔹 استفاده</b>\n"
         "سوءاستفاده یا فعالیت غیرقانونی منجر به مسدود شدن حساب می‌شود.\n\n"
-        f"💬 <b>پشتیبانی و فروش:</b> {SUPPORT_CONTACT}"
+        f"<b>پشتیبانی 💬 و فروش:</b> {SUPPORT_CONTACT}"
     )
 
 async def terms_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -4005,12 +4804,12 @@ async def notify_admin(app, text):
 
 async def send_backup(app, path):
     if os.path.getsize(path) > 45 * 1024 * 1024:
-        await notify_admin(app, "⚠️ فایل بک‌آپ بزرگ‌تر از ۴۵ مگابایت است و ارسال نشد؛ نسخه محلی ذخیره شد: " + path)
+        await notify_admin(app, "فایل ⚠️ بک‌آپ بزرگ‌تر از ۴۵ مگابایت است و ارسال نشد؛ نسخه محلی ذخیره شد: " + path)
         return
     try:
         with open(path, "rb") as f:
             await app.bot.send_document(chat_id=ADMIN_ID, document=f, filename=os.path.basename(path),
-                                        caption="💾 بک‌آپ دیتابیس Drn AI (حاوی اطلاعات کاربران؛ محرمانه نگه دار)")
+                                        caption="بک‌آپ 💾 دیتابیس Drn AI (حاوی اطلاعات کاربران؛ محرمانه نگه دار)")
     except Exception:
         logging.getLogger("drn").exception("send_backup failed")
 
@@ -4025,8 +4824,169 @@ async def backup_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     path = await asyncio.to_thread(make_backup)
     await send_backup(context.application, path)
-    await update.effective_message.reply_text("✅ بک‌آپ ساخته شد: " + path)
+    await update.effective_message.reply_text("بک‌آپ ✅ ساخته شد: " + path)
 
+
+def _daily_report_text(days=7, lang="fa"):
+    days = max(1, min(30, int(days)))
+    is_en = lang == "en"
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    with db() as c:
+        usage_rows = c.execute(
+            "SELECT substr(ts,1,10) AS day, COUNT(*) AS requests, "
+            "SUM(CASE WHEN status='ok' THEN 1 ELSE 0 END) AS success, "
+            "SUM(CASE WHEN status='error' THEN 1 ELSE 0 END) AS errors "
+            "FROM usage WHERE ts>=? GROUP BY substr(ts,1,10) ORDER BY day DESC LIMIT ?",
+            (cutoff, days),
+        ).fetchall()
+        paid_rows = c.execute(
+            "SELECT substr(ts,1,10) AS day, COUNT(*) AS requests, "
+            "COALESCE(SUM(sale_tenths),0) AS sales, "
+            "COALESCE(SUM(profit_tenths),0) AS profit, "
+            "COALESCE(SUM(provider_cost_toman),0) AS cost "
+            "FROM paid_ledger WHERE ts>=? GROUP BY substr(ts,1,10) ORDER BY day DESC LIMIT ?",
+            (cutoff, days),
+        ).fetchall()
+        model_rows = c.execute(
+            "SELECT model, COUNT(*) AS n FROM usage WHERE ts>=? AND status='ok' "
+            "GROUP BY model ORDER BY n DESC LIMIT 5", (cutoff,)
+        ).fetchall()
+    paid = {str(row["day"]): row for row in paid_rows}
+    lines = [("📊 Daily operations & billing report" if is_en else "📊 گزارش روزانه عملکرد و مالی"),
+             ("Window: last " if is_en else "بازه: ") + str(days) + (" days" if is_en else " روز اخیر"), ""]
+    if not usage_rows:
+        lines.append("No usage records." if is_en else "در این بازه مصرفی ثبت نشده است.")
+    for row in usage_rows:
+        day = str(row["day"])
+        p = paid.get(day)
+        sales = int(p["sales"]) / 10 if p else 0
+        profit = int(p["profit"]) / 10 if p else 0
+        cost = float(p["cost"]) if p else 0
+        if is_en:
+            lines.append(f"{day}: {row['requests']} req · {row['success'] or 0} OK · {row['errors'] or 0} errors · {sales:.1f} tokens sales · {profit:.1f} tokens profit · {cost:,.0f} Toman cost")
+        else:
+            lines.append(f"{day}: {row['requests']} درخواست · {row['success'] or 0} موفق · {row['errors'] or 0} خطا · فروش {sales:.1f} توکن · سود {profit:.1f} توکن · هزینه {cost:,.0f} تومان")
+    lines.extend(["", "Top models:" if is_en else "مدل‌های پرتکرار:"])
+    if model_rows:
+        lines.extend([f"• {short_model_name(row['model'])}: {row['n']}" for row in model_rows])
+    else:
+        lines.append("No successful model requests." if is_en else "درخواست موفقی برای مدل‌ها ثبت نشده است.")
+    lines.append("Profit is unverified/zero where upstream actual cost was unavailable." if is_en else "در مواردی که هزینه واقعی ارائه‌دهنده موجود نبوده، سود تأییدنشده و صفر ثبت شده است.")
+    return "\n".join(lines)
+
+def vip_status_text(user_id: int, lang="fa"):
+    subscription = vip_subscription_status(user_id)
+    if subscription and subscription["active"]:
+        used = vip_daily_tenths(user_id)
+        limit = int(subscription["daily_limit_tenths"])
+        remaining = max(0, limit - used)
+        expiry = str(subscription["expires_at"]).replace("T", " ")[:16]
+        if lang == "en":
+            return (
+                f"👑 VIP subscription active · {html_escape(subscription['plan_name'])}\\n"
+                f"Valid until: {html_escape(expiry)} UTC\\n"
+                f"Daily spending cap: {limit/10:.1f} tokens · used: {used/10:.1f} · remaining: {remaining/10:.1f}\\n"
+                "Each request is still charged separately from your wallet based on actual provider usage."
+            )
+        return (
+            f"👑 اشتراک VIP فعال · {html_escape(subscription['plan_name'])}\\n"
+            f"اعتبار تا: {html_escape(expiry)} UTC\\n"
+            f"سقف مصرف روزانه: {limit/10:.1f} توکن · مصرف‌شده: {used/10:.1f} · باقی‌مانده: {remaining/10:.1f}\\n"
+            "هزینه هر درخواست همچنان بر اساس مصرف واقعی از کیف پول کسر می‌شود."
+        )
+    return (
+        "No active VIP subscription is registered. Contact support to activate or renew.\\n"
+        "The subscription only defines the daily VIP spending cap; actual model usage is charged separately."
+        if lang == "en" else
+        "اشتراک VIP فعالی برای حساب تو ثبت نشده است. برای فعال‌سازی یا تمدید، با پشتیبانی تماس بگیر.\\n"
+        "اشتراک فقط سقف روزانه مصرف VIP را تعیین می‌کند؛ هزینه مدل‌ها همچنان جداگانه و بر اساس مصرف واقعی است."
+    )
+
+async def vip_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    uid = update.effective_user.id if update.effective_user else 0
+    lang = get_user_lang(uid, context)
+    await update.effective_message.reply_text(
+        vip_status_text(uid, lang),
+        reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton(t(lang, "main_menu_btn"), callback_data="home")],
+            [InlineKeyboardButton(t(lang, "wallet_go_btn"), callback_data="wallet")],
+        ]),
+        parse_mode="HTML",
+    )
+
+async def vip_grant_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    uid = update.effective_user.id if update.effective_user else 0
+    if uid != ADMIN_ID:
+        await update.effective_message.reply_text(t(get_user_lang(uid, context), "admin_denied"))
+        return
+    args = context.args or []
+    if len(args) < 3 or not args[0].isdigit():
+        await update.effective_message.reply_text("قالب: /vip_grant USER_ID DAYS DAILY_LIMIT_TOKENS [PLAN]")
+        return
+    try:
+        target, days, daily_tokens = int(args[0]), int(args[1]), float(args[2])
+    except ValueError:
+        await update.effective_message.reply_text("شناسه، مدت و سقف روزانه باید عدد معتبر باشند.")
+        return
+    if target <= 0 or not 1 <= days <= 3650 or not 0 < daily_tokens <= 100000:
+        await update.effective_message.reply_text("مقادیر خارج از محدوده‌اند؛ روز ۱ تا ۳۶۵۰ و سقف روزانه بیشتر از صفر.")
+        return
+    now = datetime.now(timezone.utc)
+    with db() as c:
+        row = c.execute("SELECT expires_at FROM vip_subscriptions WHERE user_id=? AND status='active'", (target,)).fetchone()
+        base = now
+        if row:
+            try:
+                current_expiry = datetime.fromisoformat(str(row["expires_at"]).replace("Z", "+00:00"))
+                if current_expiry.tzinfo is None:
+                    current_expiry = current_expiry.replace(tzinfo=timezone.utc)
+                if current_expiry > base:
+                    base = current_expiry
+            except Exception:
+                pass
+        expires = base + timedelta(days=days)
+        plan = " ".join(args[3:]).strip()[:80] if len(args) > 3 else "VIP"
+        c.execute(
+            "INSERT INTO vip_subscriptions(user_id,plan_name,status,starts_at,expires_at,daily_limit_tenths,granted_by,source,created_at,updated_at) "
+            "VALUES(?,?,'active',?,?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET "
+            "plan_name=excluded.plan_name,status='active',starts_at=CASE WHEN vip_subscriptions.status='active' AND vip_subscriptions.expires_at>? THEN vip_subscriptions.starts_at ELSE excluded.starts_at END,"
+            "expires_at=excluded.expires_at,daily_limit_tenths=excluded.daily_limit_tenths,granted_by=excluded.granted_by,source=excluded.source,updated_at=excluded.updated_at",
+            (target, plan, now.isoformat(), expires.isoformat(), int(round(daily_tokens*10)), uid, "admin", now.isoformat(), now.isoformat(), now.isoformat()),
+        )
+    await update.effective_message.reply_text(
+        f"اشتراک VIP کاربر {target} فعال/تمدید شد تا {expires.isoformat()} با سقف روزانه {daily_tokens:g} توکن."
+    )
+
+async def vip_revoke_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    uid = update.effective_user.id if update.effective_user else 0
+    if uid != ADMIN_ID:
+        await update.effective_message.reply_text(t(get_user_lang(uid, context), "admin_denied"))
+        return
+    if not context.args or not context.args[0].isdigit():
+        await update.effective_message.reply_text("قالب: /vip_revoke USER_ID")
+        return
+    target = int(context.args[0])
+    with db() as c:
+        cur = c.execute(
+            "UPDATE vip_subscriptions SET status='revoked',updated_at=? WHERE user_id=? AND status='active'",
+            (datetime.now(timezone.utc).isoformat(), target),
+        )
+    await update.effective_message.reply_text("اشتراک لغو شد." if cur.rowcount else "اشتراک فعال برای این کاربر پیدا نشد.")
+
+async def daily_report_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    uid = update.effective_user.id if update.effective_user else 0
+    lang = get_user_lang(uid, context)
+    if uid != ADMIN_ID:
+        await update.effective_message.reply_text(t(lang, "admin_denied"))
+        return
+    days = 7
+    if context.args:
+        try:
+            days = max(1, min(30, int(context.args[0])))
+        except ValueError:
+            await update.effective_message.reply_text("قالب: /daily [1-30]")
+            return
+    await update.effective_message.reply_text(_daily_report_text(days, lang), parse_mode="HTML")
 
 async def profit_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id if update.effective_user else 0
@@ -4044,21 +5004,21 @@ async def profit_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "SELECT COUNT(*), COALESCE(SUM(sale_tenths),0), COALESCE(SUM(profit_tenths),0), COALESCE(SUM(provider_cost_toman),0) FROM paid_ledger"
         ).fetchone()
     text = (
-        f"📊 <b>گزارش مالی و سود (v{BOT_VERSION})</b>\n\n"
-        f"💵 مجموع واریز تأییدشده: <b>{int(approved_rial):,} ریال</b>\n"
-        f"🪙 موجودی کل کیف پول کاربران: <b>{wallet_row[0]/10:.1f} توکن</b>\n"
-        f"➕ مجموع توکن خریداری‌شده: <b>{wallet_row[1]/10:.1f} توکن</b>\n"
-        f"➖ مجموع مصرف ثبت‌شده: <b>{wallet_row[2]/10:.1f} توکن</b>\n"
-        f"📈 سود ثبت‌شده ({PROFIT_MODE} {PROFIT_PERCENT:.0f}%): <b>{ledger_row[2]/10:.1f} توکن</b>\n"
-        f"🏦 هزینه تخمینی ارائه‌دهنده: <b>{ledger_row[3]:,.0f} تومان</b>\n"
-        f"🧾 تعداد درخواست‌های پولی ثبت‌شده: {ledger_row[0]}"
+        f"<b>گزارش 📊 مالی و سود (v{BOT_VERSION})</b>\n\n"
+        f"مجموع 💵 واریز تأییدشده: <b>{int(approved_rial):,} ریال</b>\n"
+        f"موجودی 🪙 کل کیف پول کاربران: <b>{wallet_row[0]/10:.1f} توکن</b>\n"
+        f"مجموع ➕ توکن خریداری‌شده: <b>{wallet_row[1]/10:.1f} توکن</b>\n"
+        f"مجموع ➖ مصرف ثبت‌شده: <b>{wallet_row[2]/10:.1f} توکن</b>\n"
+        f"سود 📈 ثبت‌شده ({PROFIT_MODE} {PROFIT_PERCENT:.0f}%): <b>{ledger_row[2]/10:.1f} توکن</b>\n"
+        f"هزینه 🏦 تخمینی ارائه‌دهنده: <b>{ledger_row[3]:,.0f} تومان</b>\n"
+        f"تعداد 🧾 درخواست‌های پولی ثبت‌شده: {ledger_row[0]}"
     )
     await update.effective_message.reply_text(text, parse_mode="HTML")
 
 
 async def promo_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.effective_user or update.effective_user.id != ADMIN_ID:
-        await update.effective_message.reply_text("⛔ دسترسی غیرمجاز.")
+        await update.effective_message.reply_text("دسترسی ⛔ غیرمجاز.")
         return
     args = context.args or []
     if len(args) < 2:
@@ -4077,7 +5037,7 @@ async def promo_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "ON CONFLICT(code) DO UPDATE SET tokens=excluded.tokens, max_uses=excluded.max_uses, active=1",
             (code, tokens, max_uses, datetime.now(timezone.utc).isoformat()),
         )
-    await update.effective_message.reply_text(f"✅ کد تخفیف {code} ({tokens} توکن، سقف {max_uses}) فعال شد.")
+    await update.effective_message.reply_text(f"کد ✅ تخفیف {code} ({tokens} توکن، سقف {max_uses}) فعال شد.")
 
 async def reconcile_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id if update.effective_user else 0
@@ -4098,7 +5058,7 @@ async def reconcile_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "FROM paid_ledger GROUP BY source ORDER BY source"
         ).fetchall()
     lines = [
-        f"🧮 <b>گزارش حسابرسی و تطبیق (v{BOT_VERSION})</b>",
+        f"<b>گزارش 🧮 حسابرسی و تطبیق (v{BOT_VERSION})</b>",
         f"• کیف پول منفی: <b>{neg_bal}</b>",
         f"• کلید بازپرداخت تکراری: <b>{dup_ref}</b>",
         "",
@@ -4111,7 +5071,7 @@ async def reconcile_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def websearch_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.effective_user or update.effective_user.id != ADMIN_ID:
-        await update.effective_message.reply_text("⛔ دسترسی غیرمجاز.")
+        await update.effective_message.reply_text("دسترسی ⛔ غیرمجاز.")
         return
     args = [a.lower() for a in (context.args or [])]
     if args and args[0] in ("on", "1", "true", "enable"):
@@ -4119,9 +5079,9 @@ async def websearch_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif args and args[0] in ("off", "0", "false", "disable"):
         context.application.bot_data["paid_web_search_enabled_override"] = False
     ws_kb = InlineKeyboardMarkup([
-        [InlineKeyboardButton("🟢 فعال کردن سراسری", callback_data="admin:ws_on"),
-         InlineKeyboardButton("🔴 غیرفعال کردن سراسری", callback_data="admin:ws_off")],
-        [InlineKeyboardButton("🔐 پنل مدیریت", callback_data="admin:refresh")],
+        [InlineKeyboardButton("فعال 🟢 کردن سراسری", callback_data="admin:ws_on"),
+         InlineKeyboardButton("غیرفعال 🔴 کردن سراسری", callback_data="admin:ws_off")],
+        [InlineKeyboardButton("پنل 🔐 مدیریت", callback_data="admin:refresh")],
     ])
     await update.effective_message.reply_text(_websearch_admin_html(context), parse_mode="HTML", reply_markup=ws_kb)
 
@@ -4142,7 +5102,7 @@ async def ledger_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not rows:
         await update.effective_message.reply_text("هنوز تراکنشی در دفتر پولی ثبت نشده است.")
         return
-    lines = [f"📒 <b>۱۰ تراکنش اخیر دفتر پولی (v{BOT_VERSION})</b>", ""]
+    lines = [f"<b>۱۰ 📒 تراکنش اخیر دفتر پولی (v{BOT_VERSION})</b>", ""]
     for r in rows:
         lines.append(
             f"• {r[2]} | <code>{short_model_name(r[3])}</code> | {r[4]} | "
@@ -4152,7 +5112,7 @@ async def ledger_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def payments_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.effective_user or update.effective_user.id != ADMIN_ID:
-        await update.effective_message.reply_text("⛔ دسترسی غیرمجاز.")
+        await update.effective_message.reply_text("دسترسی ⛔ غیرمجاز.")
         return
     with db() as c:
         c.row_factory = sqlite3.Row
@@ -4162,10 +5122,10 @@ async def payments_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     for r in rows:
         await update.effective_message.reply_text(
-            f"💳 درخواست #{r['id']} | کاربر {r['user_id']}\n{r['tokens']} توکن | {r['amount_rial']:,} ریال",
+            f"درخواست 💳 #{r['id']} | کاربر {r['user_id']}\n{r['tokens']} توکن | {r['amount_rial']:,} ریال",
             reply_markup=InlineKeyboardMarkup([[
-                InlineKeyboardButton("✅ تأیید", callback_data=f"payment:approve:{r['id']}"),
-                InlineKeyboardButton("❌ رد", callback_data=f"payment:reject:{r['id']}")]]))
+                InlineKeyboardButton("تأیید ✅", callback_data=f"payment:approve:{r['id']}"),
+                InlineKeyboardButton("رد ❌", callback_data=f"payment:reject:{r['id']}")]]))
 
 async def kaya_account_balance():
     if not KAYA_API_KEY:
@@ -4182,8 +5142,182 @@ async def kaya_account_balance():
     except Exception:
         return None
 
+class _KayaCatalogParser(HTMLParser):
+    def __init__(self):
+        super().__init__(); self.items=[]; self.current=None; self.in_anchor=False
+    def handle_starttag(self, tag, attrs):
+        if tag.lower() == "a":
+            href=dict(attrs).get("href", "")
+            self.current={"href":href,"text":""}; self.in_anchor=True
+    def handle_data(self, data):
+        if self.in_anchor and self.current is not None: self.current["text"] += data + " "
+    def handle_endtag(self, tag):
+        if tag.lower()=="a" and self.in_anchor:
+            if self.current: self.items.append(self.current)
+            self.current=None; self.in_anchor=False
+
+def _kaya_digits(value):
+    return value.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"))
+
+async def sync_kaya_catalog(force=False):
+    """Fetch every KayaAI catalog page (/models/page/N) and atomically upsert prices."""
+    from urllib.parse import urljoin
+    base_url = "https://kayaai.ir/models"
+    headers = {"User-Agent": "DrnAI/3.7.13 pricing-sync"}
+    timeout = httpx.Timeout(35.0, connect=15.0)
+    pages = [base_url]
+    seen_pages = set()
+    parsed = {}
+    catalog_ids = set()
+    advertised_total = 0
+    try:
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers=headers) as client:
+            while pages and len(seen_pages) < 30:
+                url = pages.pop(0)
+                if url in seen_pages:
+                    continue
+                seen_pages.add(url)
+                response = await client.get(url)
+                response.raise_for_status()
+                html = response.text
+                parser = _KayaCatalogParser()
+                parser.feed(html)
+
+                # The site currently exposes 50 cards per page and uses
+                # /models/page/2, not a ?page=2 query string.
+                visible_html_text = unescape(re.sub(r"<[^>]+>", " ", html))
+                visible_html_text = _kaya_digits(visible_html_text).replace("٬", ",")
+                total_match = re.search(r"([0-9][0-9,]*)\s*مدل\s*فعال", visible_html_text)
+                if total_match:
+                    try:
+                        advertised_total = max(advertised_total, int(total_match.group(1).replace(',', '').replace('٬', '')))
+                    except ValueError:
+                        pass
+
+                for item in parser.items:
+                    href = item.get("href", "")
+                    if re.search(r"/models/page/\d+", href):
+                        next_url = urljoin(url, href)
+                        if next_url not in seen_pages and next_url not in pages:
+                            pages.append(next_url)
+                        continue
+                    if not re.search(r"/models/[^/?#]+", href):
+                        continue
+                    # Count unique canonical Kaya model IDs, not all links under
+                    # /models/ (the page also contains related/recommended links).
+                    txt = unescape(item.get("text", ""))
+                    mid = re.search(r"\b[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.:-]+\b", txt)
+                    if not mid:
+                        continue
+                    catalog_ids.add(mid.group(0))
+                    normalized = _kaya_digits(txt)
+                    nums = re.findall(r"([0-9۰-۹٠-٩][0-9۰-۹٠-٩٬,٫.]*)\s*تومان", normalized)
+                    if len(nums) < 2:
+                        continue
+                    def _num(value):
+                        return float(value.replace("٬", "").replace(",", "").replace("٫", "."))
+                    try:
+                        input_price, output_price = _num(nums[-2]), _num(nums[-1])
+                    except (ValueError, TypeError):
+                        continue
+                    if input_price > 0 and output_price > 0:
+                        parsed[mid.group(0)] = (input_price, output_price)
+
+                # Defensive fallback if pagination links are omitted from HTML.
+                if url.rstrip('/') == base_url and advertised_total > 50 and not pages:
+                    page_count = min(20, (advertised_total + 49) // 50)
+                    for page_no in range(2, page_count + 1):
+                        candidate = f"{base_url}/page/{page_no}"
+                        if candidate not in seen_pages and candidate not in pages:
+                            pages.append(candidate)
+
+        # Read the live Toman/credit conversion shown by KayaAI pricing page.
+        # The page's budget estimator pairs a Toman budget with estimated credits.
+        fx_rate = None
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers=headers) as fx_client:
+            pricing_response = await fx_client.get("https://kayaai.ir/pricing")
+            pricing_response.raise_for_status()
+            pricing_html = pricing_response.text
+        pricing_text = _kaya_digits(unescape(re.sub(r"<[^>]+>", " ", pricing_html))).replace("٬", ",")
+        # KayaAI's pricing calculator renders the selected budget and its
+        # matching credit estimate together (currently 1,000,000 Toman ->
+        # 2,187 credits). Never pair the budget with an unrelated "100 credits"
+        # gift/footer text elsewhere on the page.
+        paired = re.search(
+            r"1\s*,\s*000\s*,\s*000\s*تومان.{0,180}?([0-9][0-9,]*)\s*اعتبار",
+            pricing_text, flags=re.S
+        )
+        if paired:
+            credits_value = float(paired.group(1).replace(",", ""))
+            if credits_value > 0:
+                candidate_rate = 1_000_000.0 / credits_value
+                if 100.0 <= candidate_rate <= 2000.0:
+                    fx_rate = candidate_rate
+        if fx_rate is None:
+            raise RuntimeError("KayaAI live credit conversion could not be verified; previous FX retained")
+
+        # The site advertises all active model cards, but not every modality has
+        # token input/output prices. Validate card coverage separately from the
+        # subset eligible for token-rate pricing.
+        expected_pages = (advertised_total + 49) // 50 if advertised_total else 0
+        minimum_cards = max(100, int(advertised_total * 0.95)) if advertised_total else 100
+        if len(catalog_ids) < minimum_cards or (expected_pages and len(seen_pages) < expected_pages):
+            raise RuntimeError(
+                f"incomplete catalog: cards={len(catalog_ids)}, priced={len(parsed)}, "
+                f"advertised={advertised_total}, pages={len(seen_pages)}/{expected_pages or '?'}; "
+                "old snapshot retained"
+            )
+        if not parsed:
+            raise RuntimeError("catalog contained no parseable token prices; old snapshot retained")
+        stamp = datetime.now(timezone.utc).isoformat()
+        with db() as c:
+            c.execute("BEGIN IMMEDIATE")
+            for model, (input_price, output_price) in parsed.items():
+                c.execute(
+                    "INSERT INTO kaya_model_rates(model,input_toman_m,output_toman_m,source,synced_at) "
+                    "VALUES(?,?,?,?,?) ON CONFLICT(model) DO UPDATE SET "
+                    "input_toman_m=excluded.input_toman_m,output_toman_m=excluded.output_toman_m, "
+                    "source=excluded.source,synced_at=excluded.synced_at",
+                    (model, input_price, output_price, "kayaai_models", stamp),
+                )
+            c.execute(
+                "INSERT INTO kaya_credit_fx(id,toman_per_credit,synced_at,status,source) VALUES(1,?,?,?,?) "
+                "ON CONFLICT(id) DO UPDATE SET toman_per_credit=excluded.toman_per_credit, "
+                "synced_at=excluded.synced_at,status=excluded.status,source=excluded.source",
+                (fx_rate, stamp, "ok", "https://kayaai.ir/pricing"),
+            )
+            detail = (f"catalog pages={len(seen_pages)}/{expected_pages or '?'}; "
+                      f"cards={len(catalog_ids)}; advertised={advertised_total or 'unknown'}; "
+                      f"token_priced={len(parsed)}; non_token_or_unparsed={max(0, len(catalog_ids)-len(parsed))}; "
+                      f"toman_per_credit={fx_rate:.4f}")
+            c.execute(
+                "INSERT INTO kaya_price_sync(id,synced_at,model_count,status,detail) VALUES(1,?,?,?,?) "
+                "ON CONFLICT(id) DO UPDATE SET synced_at=excluded.synced_at,model_count=excluded.model_count, "
+                "status=excluded.status,detail=excluded.detail",
+                (stamp, len(parsed), "ok", detail),
+            )
+        logging.getLogger("drn").info("KayaAI pricing synchronized: %d token-priced models; %d catalog cards (%s)", len(parsed), len(catalog_ids), detail)
+        return True, detail
+    except Exception as exc:
+        logging.getLogger("drn").warning("KayaAI price sync failed: %s", exc)
+        try:
+            with db() as c:
+                c.execute(
+                    "INSERT INTO kaya_price_sync(id,status,detail) VALUES(1,'error',?) "
+                    "ON CONFLICT(id) DO UPDATE SET status='error',detail=excluded.detail",
+                    (str(exc)[:500],),
+                )
+        except Exception:
+            pass
+        return False, str(exc)[:300]
+
 async def maintenance_tick(app, state, now=None):
     now = time.time() if now is None else now
+    if now - state.get("kaya_price_sync", -1e9) >= 21600:
+        state["kaya_price_sync"] = now
+        ok, detail = await sync_kaya_catalog()
+        if not ok:
+            await notify_admin(app, "همگام‌سازی ⚠️ تعرفه KayaAI انجام نشد؛ snapshot قبلی حفظ شد.\n" + detail)
     if now - state.get("backup", -1e9) >= 86400:
         state["backup"] = now
         age = newest_backup_age(now)
@@ -4196,7 +5330,7 @@ async def maintenance_tick(app, state, now=None):
         bal = await kaya_account_balance()
         if bal is not None and bal < KAYA_LOW_CREDITS and now - state.get("credits_alert", -1e9) >= 21600:
             state["credits_alert"] = now
-            await notify_admin(app, f"⚠️ اعتبار KayaAI رو به اتمام است: {bal:.1f} اعتبار باقی مانده (حدود {int(bal // 40)} تصویر). لطفاً شارژ کن.")
+            await notify_admin(app, f"اعتبار ⚠️ KayaAI رو به اتمام است: {bal:.1f} اعتبار باقی مانده (حدود {int(bal // 40)} تصویر). لطفاً شارژ کن.")
     if now - state.get("pay", -1e9) >= 21600:
         state["pay"] = now
         with db() as c:
@@ -4244,10 +5378,18 @@ async def health_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if uid != ADMIN_ID:
         await update.effective_message.reply_text(t(lang, "admin_denied"))
         return
+    since = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
     with db() as c:
         pending_rev = c.execute("SELECT COUNT(*) FROM payment_requests WHERE status='review'").fetchone()[0]
         awaiting_pay = c.execute("SELECT COUNT(*) FROM payment_requests WHERE status='awaiting_payment'").fetchone()[0]
         neg_wallets = c.execute("SELECT COUNT(*) FROM wallets WHERE balance_tenths < 0").fetchone()[0]
+        provider_rows = c.execute(
+            "SELECT provider, COUNT(*) AS total, "
+            "SUM(CASE WHEN status='ok' THEN 1 ELSE 0 END) AS ok, "
+            "SUM(CASE WHEN status='error' THEN 1 ELSE 0 END) AS errors, "
+            "MAX(ts) AS last_seen FROM usage WHERE ts>=? GROUP BY provider ORDER BY total DESC",
+            (since,),
+        ).fetchall()
     gw_state = "ON" if AUTO_GATEWAY_ENABLED else "OFF"
     sb_state = "SANDBOX" if ZARINPAL_SANDBOX else "LIVE"
     txt = (
@@ -4256,8 +5398,19 @@ async def health_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"• Gateway: <b>{gw_state}</b> ({AUTO_GATEWAY_PROVIDER} / {sb_state})\n"
         f"• Payments: review={pending_rev}, awaiting={awaiting_pay}\n"
         f"• Negative wallets: <b>{neg_wallets}</b>\n"
-        f"• Backups: age={int(newest_backup_age() or 0)}s"
+        f"• Backups: age={int(newest_backup_age() or 0)}s\\n"
+        "• Provider health (last 24h):"
     )
+    if provider_rows:
+        for row in provider_rows:
+            total = int(row["total"] or 0)
+            ok = int(row["ok"] or 0)
+            errors = int(row["errors"] or 0)
+            rate = (ok / total * 100) if total else 0
+            txt += f"\\n  - {html_escape(row['provider'])}: {ok}/{total} OK ({rate:.0f}%), errors={errors}, last={html_escape(row['last_seen'] or '—')}"
+    else:
+        txt += "\\n  - No provider usage recorded in the last 24 hours."
+    await update.effective_message.reply_text(txt, parse_mode="HTML")
     await update.effective_message.reply_text(txt, parse_mode="HTML")
 
 def main():
@@ -4279,18 +5432,33 @@ def main():
     app.add_handler(CommandHandler("help_admin", help_admin_command))
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("app_pair", app_pair_command))
+    app.add_handler(CommandHandler("survey", survey_command))
+    app.add_handler(CommandHandler("assistant", assistant_command))
+    app.add_handler(CommandHandler("newchat", newchat_command))
+    app.add_handler(CommandHandler("chats", chats_command))
+    app.add_handler(CommandHandler("switchchat", switchchat_command))
+    app.add_handler(CommandHandler("cancel", cancel_command))
+    app.add_handler(CommandHandler("broadcast", broadcast_command))
+    app.add_handler(CommandHandler("tickets", tickets_command))
+    app.add_handler(CommandHandler("ticket_reply", ticket_reply_command))
     app.add_handler(CommandHandler("reset", reset))
     app.add_handler(CommandHandler("jobs", jobs_command))
     app.add_handler(CommandHandler("terms", terms_command))
     app.add_handler(CommandHandler("payments", payments_command))
     app.add_handler(CommandHandler("backup", backup_command))
     app.add_handler(CommandHandler("profit", profit_command))
+    app.add_handler(CommandHandler("daily", daily_report_command))
+    app.add_handler(CommandHandler("vip", vip_command))
+    app.add_handler(CommandHandler("vip_grant", vip_grant_command))
+    app.add_handler(CommandHandler("vip_revoke", vip_revoke_command))
     app.add_handler(CommandHandler("promo", promo_command))
     app.add_handler(CommandHandler("reconcile", reconcile_command))
     app.add_handler(CommandHandler("ledger", ledger_command))
     app.add_handler(CommandHandler("websearch", websearch_command))
     app.add_handler(CommandHandler("health", health_command))
     app.add_handler(CallbackQueryHandler(menu_callback))
+    app.add_handler(MessageHandler(filters.PHOTO, handle_photo))
+    app.add_handler(MessageHandler(filters.Document.ALL, handle_document))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
     print(f"Drn AI v{BOT_VERSION} started...")
     app.run_polling()

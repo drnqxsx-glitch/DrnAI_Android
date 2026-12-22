@@ -1,4 +1,37 @@
-Drn AI Android conversion — milestone 0.1
-Source base: Drn AI 3.7.7 (uploaded bot_v3.7.7.py)
-Deliverables: patched Telegram bot, local FastAPI backend, native Android Studio source, GitHub Actions APK build workflow.
-Not included: compiled APK (no Android SDK/Gradle available in build container), .env, database, API keys, Telegram bot token.
+Drn AI — Telegram bot 4.2.0 release work
+Scope requested by user: Telegram bot only. The Android APK/API is not part of the deliverable or Termux update package.
+Source of truth: bot_source_3.7.18/bot.py
+Development branch: development/4.2.0
+Draft PR: #1 (not merged; not a production release until final checks pass).
+
+Telegram bot capabilities in the current source:
+- Persian/English UI, live free text/image model catalogues, model selection, provider failover and provider-name hiding in user-facing messages.
+- Persistent, isolated per-user/per-provider multi-conversation history; /newchat, /chats, /switchchat and /reset.
+- Specialized coding, translation, writing, analysis and general assistant presets.
+- PDF/text/Markdown/CSV/JSON/LOG document extraction and analysis.
+- Optional image vision with explicit provider/model allow-list; disabled unless configured and verified.
+- Optional web search with source URLs and admin-controlled enable/disable.
+- Wallet, manual payment review and optional Zarinpal gateway, promo codes, referrals, admin-managed VIP subscriptions (grant/extend/revoke, UTC expiry and per-user daily spend caps), usage ledger, actual-cost-based billing and failed-request refunds.
+- Idempotent wallet credits, promo/referral rewards and settlements; SQLite WAL, consistent backups and scheduled maintenance.
+- Admin user activity, usage, payment, profit, reconciliation, ledger, health and daily reports.
+- Support tickets and admin replies, one-rating-per-user/day feedback, and broadcast campaigns with preview/explicit confirmation.
+- Pending AI Horde image job tracking and cleanup of retained prompts.
+- Telegram-only Termux updater and source rollback; .env and live database are preserved.
+
+Recent hardening:
+- Ticket status is changed to answered only after the user actually receives the admin reply.
+- Terms now accurately disclose persistent SQLite chat history.
+- Admin /daily reports usage, successes/errors, sales, recorded profit, upstream cost and popular models.
+- Admin /health shows 24-hour provider request success/error rates.
+- The API's first-request cooldown initialization bug was fixed in the separate local API code, but it is not included in the Telegram-only package.
+
+Release gates still open:
+- Final CI/regression suite must pass on current HEAD.
+- Add/verify focused tests for Telegram callbacks, campaign authorization, support-ticket lifecycle, schema migration and billing/refund concurrency.
+- Verify provider/network failure handling and actual-cost reconciliation paths against mocked responses.
+- Confirm installer and rollback scripts against a Termux-like shell environment.
+- Build the Telegram-only archive and verify its contents/checksum.
+- Set BOT_VERSION to 4.2.0 only after all gates pass.
+- No production credentials, .env, database, or API keys belong in the release archive.
+
+Do not merge the draft PR or call this a production release before all gates above pass.
