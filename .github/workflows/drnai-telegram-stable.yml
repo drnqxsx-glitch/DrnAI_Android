@@ -74,8 +74,12 @@ jobs:
                   archive.write(path, f"DrnAI_Telegram_3.8.0/{name}")
           with ZipFile(output) as archive:
               names = archive.namelist()
-              forbidden = (".env", ".sqlite", ".db", ".log", "backup")
-              bad = [name for name in names if any(token in name.lower() for token in forbidden)]
+              bad = [
+                  name for name in names
+                  if Path(name).name == ".env"
+                  or name.lower().endswith((".sqlite", ".sqlite3", ".db", ".log"))
+                  or "backup" in name.lower()
+              ]
               if bad:
                   raise SystemExit(f"Forbidden file in release archive: {bad}")
           print(f"Created {output}")
