@@ -105,6 +105,10 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
     var invoiceId by remember { mutableStateOf("") }
     var paymentUrl by remember { mutableStateOf("") }
     var invoiceInfo by remember { mutableStateOf("") }
+    var showSupport by remember { mutableStateOf(false) }
+    var supportSubject by remember { mutableStateOf("") }
+    var supportMessage by remember { mutableStateOf("") }
+    var supportTickets by remember { mutableStateOf<JSONArray?>(null) }
     val localContext = LocalContext.current
     var chatInput by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("برای شروع، در تلگرام دستور /app_pair را ارسال کنید.") }
@@ -382,13 +386,38 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
             Text(status, color = Color(0xFF9BA7C4), fontSize = 12.sp)
             if (token != null) {
                 TextButton(onClick = {
-                    scope.launch {
-                        try {
-                            val s = api("/v1/support")
-                            status = s.optString("message")
-                        } catch (e: Exception) { status = e.message ?: "پشتیبانی در دسترس نیست." }
+                    showSupport = !showSupport
+                    if (showSupport) scope.launch {
+                        try { supportTickets = api("/v1/support").optJSONArray("tickets") }
+                        catch (e: Exception) { status = e.message ?: "پشتیبانی در دسترس نیست." }
                     }
-                }) { Icon(Icons.Default.SupportAgent, null); Spacer(Modifier.width(6.dp)); Text("پشتیبانی @Drnqx") }
+                }) { Icon(Icons.Default.SupportAgent, null); Spacer(Modifier.width(6.dp)); Text("پشتیبانی و تیکت‌ها") }
+                if (showSupport) {
+                    OutlinedTextField(value = supportSubject, onValueChange = { supportSubject = it.take(120) }, modifier = Modifier.fillMaxWidth(), label = { Text("عنوان درخواست") }, singleLine = true)
+                    OutlinedTextField(value = supportMessage, onValueChange = { supportMessage = it.take(4000) }, modifier = Modifier.fillMaxWidth(), label = { Text("شرح مشکل") }, minLines = 2, maxLines = 4)
+                    Button(enabled = !busy && supportSubject.length >= 3 && supportMessage.length >= 5, onClick = {
+                        scope.launch {
+                            busy = true
+                            try {
+                                val result = api("/v1/support", "POST", JSONObject().put("subject", supportSubject).put("message", supportMessage))
+                                status = "درخواست پشتیبانی #${result.optString("ticket_id")} ثبت شد."
+                                supportSubject = ""; supportMessage = ""
+                                supportTickets = api("/v1/support").optJSONArray("tickets")
+                            } catch (e: Exception) { status = e.message ?: "ثبت درخواست ناموفق بود." }
+                            busy = false
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("ثبت درخواست پشتیبانی") }
+                    val tickets = supportTickets
+                    if (tickets != null) {
+                        LazyColumn(Modifier.heightIn(max = 140.dp)) {
+                            items(tickets.length()) { index ->
+                                val ticket = tickets.optJSONObject(index) ?: JSONObject()
+                                Text("#${ticket.optString("id")} · ${ticket.optString("subject")} · ${ticket.optString("status")}", color = Color(0xFFB7C2DA), fontSize = 12.sp)
+                                if (ticket.optString("admin_reply").isNotBlank()) Text("پاسخ: ${ticket.optString("admin_reply")}", fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
