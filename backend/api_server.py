@@ -460,6 +460,8 @@ async def upload_document(req: DocumentUploadRequest, uid: int = Depends(current
         raise HTTPException(422, "متن قابل استخراجی در فایل پیدا نشد.")
     now = utcnow().isoformat()
     with bot.db() as c:
+        expiry = (utcnow() - timedelta(days=7)).isoformat()
+        c.execute("DELETE FROM app_documents WHERE user_id=? AND created_at<?", (uid, expiry))
         cur = c.execute(
             "INSERT INTO app_documents(user_id,filename,extracted_text,created_at) VALUES(?,?,?,?)",
             (uid, filename[:160], extracted[:30000], now),
