@@ -21,7 +21,10 @@ Optional image vision is disabled by default. To enable it, set `VISION_MODELS` 
 ## Main commands
 
 - `/start` — open the bot and select language.
-- `/reset` — clear the current conversation history.
+- `/reset` — clear the active conversation history.
+- `/newchat` — start a separate conversation.
+- `/chats` — list saved conversations.
+- `/switchchat ID` — switch to one of your saved conversations.
 - `/jobs` — check pending image-generation jobs.
 - `/assistant` — choose coding, translation, writing, analysis or general assistant mode.
 - `/app_pair` — pair the Android client using a one-time code.
@@ -49,6 +52,6 @@ python -m unittest discover -s tests -v
 
 Admin campaigns require an explicit confirmation before delivery. Feedback is limited to one rating per user per Tehran calendar day. Support tickets are stored in the shared SQLite database and can be answered from Telegram.
 
-Conversation history is persisted per user/provider and `/reset` clears both in-memory and stored history. The bot also includes specialized assistant presets, a feedback survey, support tickets with admin replies, and broadcast campaigns that require preview and explicit confirmation.
+Conversation history is persisted per user/provider/conversation. `/newchat`, `/chats` and `/switchchat` manage separate conversations; `/reset` clears only the active conversation. The bot also includes specialized assistant presets, a feedback survey, support tickets with admin replies, and broadcast campaigns that require preview and explicit confirmation.
 
 The repository CI checks supported Python versions and builds the Android debug APK. A passing syntax/unit-test workflow is necessary but does not replace provider integration tests, payment sandbox tests, Android build verification, or a staged production rollout.
