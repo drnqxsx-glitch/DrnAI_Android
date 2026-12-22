@@ -378,8 +378,25 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                                 scope.launch { busy = true; try { refresh(); status = "کیف پول به‌روزرسانی شد." } catch(e: Exception) { status = e.message ?: "خطا" }; busy = false }
                             }, modifier = Modifier.fillMaxWidth()) { Text("به‌روزرسانی موجودی") }
                             OutlinedButton(onClick = {
-                                clearToken(); token = null; userId = ""; balance = "—"; lines.clear()
-                            }, modifier = Modifier.fillMaxWidth()) { Text("قطع اتصال حساب") }
+                                scope.launch {
+                                    busy = true
+                                    try {
+                                        api("/v1/auth/logout", "POST")
+                                        status = "نشست با موفقیت باطل شد."
+                                    } catch (e: Exception) {
+                                        status = "قطع اتصال محلی انجام شد؛ ابطال نشست سرور تأیید نشد."
+                                    } finally {
+                                        clearToken()
+                                        token = null
+                                        userId = ""
+                                        balance = "—"
+                                        lines.clear()
+                                        conversations.clear()
+                                        activeConversationId = null
+                                        busy = false
+                                    }
+                                }
+                            }, modifier = Modifier.fillMaxWidth(), enabled = !busy) { Text("قطع اتصال حساب") }
                         }
                     }
                 }
