@@ -5,6 +5,8 @@ on:
   push:
     paths:
       - 'android/**'
+      - 'bot_source_3.7.18/android_backend/**'
+      - 'bot_source_3.7.18/requirements.txt'
       - '.github/workflows/android-apk.yml'
 
 jobs:
