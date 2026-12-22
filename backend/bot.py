@@ -558,6 +558,19 @@ def init_db():
             tenths INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY (user_id, day)
         )""")
+        c.execute("""CREATE TABLE IF NOT EXISTS vip_subscriptions (
+            user_id INTEGER PRIMARY KEY,
+            plan_name TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'active',
+            starts_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            daily_limit_tenths INTEGER NOT NULL,
+            granted_by INTEGER NOT NULL,
+            source TEXT NOT NULL DEFAULT 'admin',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )""")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_vip_subscriptions_expiry ON vip_subscriptions(status, expires_at)")
         c.execute("""CREATE TABLE IF NOT EXISTS kaya_model_rates (
             model TEXT PRIMARY KEY, input_toman_m REAL NOT NULL, output_toman_m REAL NOT NULL,
             source TEXT NOT NULL DEFAULT 'catalog', synced_at TEXT NOT NULL
@@ -3626,6 +3639,34 @@ async def chat_with_failover(provider, messages, model, user_id, max_tokens, all
         raise first_error
 
 
+def vip_subscription_status(user_id: int, now=None):
+    now = now or datetime.now(timezone.utc)
+    with db() as c:
+        row = c.execute(
+            "SELECT user_id,plan_name,status,starts_at,expires_at,daily_limit_tenths,granted_by,source "
+            "FROM vip_subscriptions WHERE user_id=?",
+            (int(user_id),),
+        ).fetchone()
+    if not row:
+        return None
+    data = dict(row)
+    try:
+        expiry = datetime.fromisoformat(str(data["expires_at"]).replace("Z", "+00:00"))
+        if expiry.tzinfo is None:
+            expiry = expiry.replace(tzinfo=timezone.utc)
+        data["active"] = data["status"] == "active" and expiry > now
+    except Exception:
+        data["active"] = False
+    return data
+
+def vip_subscription_daily_limit_tenths(user_id: int) -> int:
+    if int(user_id) == ADMIN_ID:
+        return 0
+    subscription = vip_subscription_status(user_id)
+    if subscription and subscription["active"]:
+        return max(0, int(subscription["daily_limit_tenths"]))
+    return max(0, VIP_DAILY_LIMIT_TOKENS * 10)
+
 def vip_daily_tenths(user_id: int) -> int:
     with db() as c:
         r = c.execute("SELECT tenths FROM vip_daily_usage WHERE user_id=? AND day=?", (user_id, tehran_day())).fetchone()
@@ -3642,9 +3683,9 @@ def vip_daily_add(user_id: int, tenths: int):
         )
 
 def vip_daily_allowed(user_id: int, needed_tenths: int) -> tuple[bool, int]:
-    if user_id == ADMIN_ID or VIP_DAILY_LIMIT_TOKENS <= 0:
-        return True, VIP_DAILY_LIMIT_TOKENS * 10
-    limit_t = VIP_DAILY_LIMIT_TOKENS * 10
+    limit_t = vip_subscription_daily_limit_tenths(user_id)
+    if user_id == ADMIN_ID or limit_t <= 0:
+        return True, limit_t
     used_t = vip_daily_tenths(user_id)
     return (used_t + int(needed_tenths) <= limit_t), max(0, limit_t - used_t)
 
@@ -4391,6 +4432,8 @@ ADMIN_COMMANDS_HELP = [
     ("/payments", "بررسی پرداخت‌های در انتظار", "نمایش فاکتورهای شارژ کیف پول با وضعیت review همراه با دکمه‌های تأیید و رد."),
     ("/profit", "گزارش مالی و سود", "نمایش مجموع واریز تأییدشده، موجودی کل کیف پول‌ها، خرید/مصرف، سود ثبت‌شده، هزینه تخمینی ارائه‌دهنده و تعداد تراکنش‌ها."),
     ("/daily", "گزارش روزانه عملکرد و مالی", "گزارش ۱ تا ۳۰ روزه تعداد درخواست‌ها، موفق/خطا، فروش، سود، هزینه واقعی ثبت‌شده و مدل‌های پرتکرار."),
+    ("/vip_grant", "فعال‌سازی/تمدید اشتراک VIP", "قالب: /vip_grant USER_ID DAYS DAILY_LIMIT_TOKENS [PLAN]؛ سقف روزانه مصرف VIP را تعیین می‌کند و هزینه واقعی هر درخواست جداگانه از کیف پول کسر می‌شود."),
+    ("/vip_revoke", "لغو اشتراک VIP", "قالب: /vip_revoke USER_ID؛ دسترسی اشتراک را لغو می‌کند."),
     ("/ledger", "دفتر تراکنش‌های پولی", "نمایش ۱۰ تراکنش اخیر دفتر پولی VIP شامل نوع، مدل، منبع محاسبه هزینه، مبلغ فروش و سود."),
     ("/reconcile", "حسابرسی و تطبیق مالی", "بررسی کیف پول‌های منفی، کلیدهای بازپرداخت تکراری و تفکیک فروش و سود بر اساس منبع هزینه."),
     ("/promo", "ساخت کد تخفیف", "ساخت یا فعال‌سازی کد هدیه/تخفیف کیف پول. قالب: /promo CODE TOKENS [MAX_USES]"),
@@ -4819,6 +4862,87 @@ def _daily_report_text(days=7, lang="fa"):
         lines.append("No successful model requests." if is_en else "درخواست موفقی برای مدل‌ها ثبت نشده است.")
     lines.append("Profit is unverified/zero where upstream actual cost was unavailable." if is_en else "در مواردی که هزینه واقعی ارائه‌دهنده موجود نبوده، سود تأییدنشده و صفر ثبت شده است.")
     return "\n".join(lines)
+
+async def vip_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    uid = update.effective_user.id if update.effective_user else 0
+    lang = get_user_lang(uid, context)
+    subscription = vip_subscription_status(uid)
+    if subscription and subscription["active"]:
+        used = vip_daily_tenths(uid)
+        limit = int(subscription["daily_limit_tenths"])
+        remaining = max(0, limit - used)
+        expiry = str(subscription["expires_at"]).replace("T", " ")[:16]
+        text = (
+            f"👑 اشتراک VIP فعال · {html_escape(subscription['plan_name'])}\\n"
+            f"اعتبار تا: {html_escape(expiry)} UTC\\n"
+            f"سقف مصرف روزانه: {limit/10:.1f} توکن · مصرف‌شده: {used/10:.1f} · باقی‌مانده: {remaining/10:.1f}\\n"
+            "هزینه هر درخواست همچنان بر اساس مصرف واقعی از کیف پول کسر می‌شود."
+        )
+    else:
+        text = (
+            "اشتراک VIP فعالی برای حساب تو ثبت نشده است. برای فعال‌سازی یا تمدید، با پشتیبانی تماس بگیر.\\n"
+            "اشتراک فقط سقف روزانه مصرف VIP را تعیین می‌کند؛ هزینه مدل‌ها همچنان جداگانه و بر اساس مصرف واقعی است."
+        )
+    await update.effective_message.reply_text(text, parse_mode="HTML")
+
+async def vip_grant_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    uid = update.effective_user.id if update.effective_user else 0
+    if uid != ADMIN_ID:
+        await update.effective_message.reply_text(t(get_user_lang(uid, context), "admin_denied"))
+        return
+    args = context.args or []
+    if len(args) < 3 or not args[0].isdigit():
+        await update.effective_message.reply_text("قالب: /vip_grant USER_ID DAYS DAILY_LIMIT_TOKENS [PLAN]")
+        return
+    try:
+        target, days, daily_tokens = int(args[0]), int(args[1]), float(args[2])
+    except ValueError:
+        await update.effective_message.reply_text("شناسه، مدت و سقف روزانه باید عدد معتبر باشند.")
+        return
+    if target <= 0 or not 1 <= days <= 3650 or not 0 < daily_tokens <= 100000:
+        await update.effective_message.reply_text("مقادیر خارج از محدوده‌اند؛ روز ۱ تا ۳۶۵۰ و سقف روزانه بیشتر از صفر.")
+        return
+    now = datetime.now(timezone.utc)
+    with db() as c:
+        row = c.execute("SELECT expires_at FROM vip_subscriptions WHERE user_id=? AND status='active'", (target,)).fetchone()
+        base = now
+        if row:
+            try:
+                current_expiry = datetime.fromisoformat(str(row["expires_at"]).replace("Z", "+00:00"))
+                if current_expiry.tzinfo is None:
+                    current_expiry = current_expiry.replace(tzinfo=timezone.utc)
+                if current_expiry > base:
+                    base = current_expiry
+            except Exception:
+                pass
+        expires = base + timedelta(days=days)
+        plan = " ".join(args[3:]).strip()[:80] if len(args) > 3 else "VIP"
+        c.execute(
+            "INSERT INTO vip_subscriptions(user_id,plan_name,status,starts_at,expires_at,daily_limit_tenths,granted_by,source,created_at,updated_at) "
+            "VALUES(?,?,'active',?,?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET "
+            "plan_name=excluded.plan_name,status='active',starts_at=CASE WHEN vip_subscriptions.status='active' AND vip_subscriptions.expires_at>? THEN vip_subscriptions.starts_at ELSE excluded.starts_at END,"
+            "expires_at=excluded.expires_at,daily_limit_tenths=excluded.daily_limit_tenths,granted_by=excluded.granted_by,source=excluded.source,updated_at=excluded.updated_at",
+            (target, plan, now.isoformat(), expires.isoformat(), int(round(daily_tokens*10)), uid, "admin", now.isoformat(), now.isoformat(), now.isoformat()),
+        )
+    await update.effective_message.reply_text(
+        f"اشتراک VIP کاربر {target} فعال/تمدید شد تا {expires.isoformat()} با سقف روزانه {daily_tokens:g} توکن."
+    )
+
+async def vip_revoke_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    uid = update.effective_user.id if update.effective_user else 0
+    if uid != ADMIN_ID:
+        await update.effective_message.reply_text(t(get_user_lang(uid, context), "admin_denied"))
+        return
+    if not context.args or not context.args[0].isdigit():
+        await update.effective_message.reply_text("قالب: /vip_revoke USER_ID")
+        return
+    target = int(context.args[0])
+    with db() as c:
+        cur = c.execute(
+            "UPDATE vip_subscriptions SET status='revoked',updated_at=? WHERE user_id=? AND status='active'",
+            (datetime.now(timezone.utc).isoformat(), target),
+        )
+    await update.effective_message.reply_text("اشتراک لغو شد." if cur.rowcount else "اشتراک فعال برای این کاربر پیدا نشد.")
 
 async def daily_report_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id if update.effective_user else 0
@@ -5295,6 +5419,9 @@ def main():
     app.add_handler(CommandHandler("backup", backup_command))
     app.add_handler(CommandHandler("profit", profit_command))
     app.add_handler(CommandHandler("daily", daily_report_command))
+    app.add_handler(CommandHandler("vip", vip_command))
+    app.add_handler(CommandHandler("vip_grant", vip_grant_command))
+    app.add_handler(CommandHandler("vip_revoke", vip_revoke_command))
     app.add_handler(CommandHandler("promo", promo_command))
     app.add_handler(CommandHandler("reconcile", reconcile_command))
     app.add_handler(CommandHandler("ledger", ledger_command))
