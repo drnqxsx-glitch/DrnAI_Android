@@ -199,7 +199,7 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                 Column {
                     Text("Drn AI", fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                    Text("نسخه 3.7.18", color = Color(0xFF9BA7C4), fontSize = 12.sp)
+                    Text("نسخه 3.8.0", color = Color(0xFF9BA7C4), fontSize = 12.sp)
                 }
                 AssistChip(onClick = {
                     scope.launch { busy = true; try { refresh(); status = "به‌روزرسانی شد." } catch(e: Exception) { status = e.message ?: "خطا" }; busy = false }
