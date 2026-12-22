@@ -2316,6 +2316,10 @@ def _paid_image_unlock_status(user_id):
         return True, 0, 0
     bal = int(wallet_balance(user_id)["balance_tenths"])
     min_need = min(KAYA_IMAGE_MIN_TENTHS.values()) if KAYA_IMAGE_MIN_TENTHS else KAYA_IMAGE_MIN_DEFAULT
+    # Image usage is billed in provider credits too; do not allow paid generation
+    # while the authoritative credit-to-Toman snapshot is stale or unavailable.
+    if kaya_credit_toman_rate() is None:
+        return False, bal, max(min_need, bal + 1)
     return bal >= min_need, bal, min_need
 
 async def _reply_paid_locked(target_msg_or_query, kind_label: str, bal_tenths: int, min_tenths: int, edit: bool = True, banner_mode: str = "text", lang: str = "fa"):
@@ -3523,9 +3527,10 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     t(lang, "insufficient_bal"),
                     reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(t(lang, "wallet_buy_btn"), callback_data="wallet")]]))
                 return
-            status_msg = await update.message.reply_text(t(lang, "img_wait_paid"))
             image_reservation_open = True
+            status_msg = None
             try:
+                status_msg = await update.message.reply_text(t(lang, "img_wait_paid"))
                 async with KAYA_PAID_LOCK:
                     image_started_at = datetime.now(timezone.utc)
                     image_data, image_usage = await kaya_image_generate(prompt, image_model)
@@ -3566,7 +3571,8 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 if image_reservation_open:
                     wallet_refund(user_id, image_balance, "image", t(lang, "img_refund_err") if lang == "en" else "بازپرداخت تصویر ناموفق KayaAI", refund_key=f"img_err:{user_id}:{int(time.time())}:{image_model}")
                 record_usage(user_id, "kaya", image_model, "image", status="error", detail=str(e))
-                await status_msg.edit_text(t(lang, "img_err_refund", err=str(e)[:1400]))
+                if status_msg is not None:
+                    await status_msg.edit_text(t(lang, "img_err_refund", err=str(e)[:1400]))
             return
         left = free_cooldown_left(context, user_id, "image")
         if left:
@@ -3664,7 +3670,13 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
     ws_active_txt = ""
     if mode == "text" and provider == "kaya" and context.user_data.get("text_tier") == "paid" and should_use_paid_web_search(prompt, {**context.user_data, "_bot_ws_override": context.application.bot_data.get("paid_web_search_enabled_override")}):
         ws_active_txt = t(lang, "ws_active")
-    status_msg = await update.message.reply_text(t(lang, "preparing_reply", model=short_model_name(selected_model(user_id, provider)), ws=ws_active_txt))
+    try:
+        status_msg = await update.message.reply_text(t(lang, "preparing_reply", model=short_model_name(selected_model(user_id, provider)), ws=ws_active_txt))
+    except Exception as send_error:
+        if paid_text_reserved:
+            wallet_refund(user_id, reserve_tenths, "text", "بازپرداخت؛ پیام وضعیت تلگرام ارسال نشد", refund_key=f"txt_status:{user_id}:{int(time.time())}:{selected_model(user_id, provider)}")
+        record_usage(user_id, provider, selected_model(user_id, provider), "text", status="error", detail=f"status_message_failed:{type(send_error).__name__}")
+        return
     active_model = selected_model(user_id, provider)
     paid_lock_held = False
     if paid_text_reserved:
