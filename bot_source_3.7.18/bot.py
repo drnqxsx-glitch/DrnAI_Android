@@ -3730,6 +3730,7 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
         save_chat_history(uid, provider, history)
         record_usage(uid, provider, used_model, "vision", usage, "ok", detail="Telegram image analysis")
         free_usage_add(uid, "text")
+        context.application.bot_data.setdefault("free_last_done", {})[("text", uid)] = time.time()
         await status.edit_text(answer[:3900])
     except Exception as exc:
         record_usage(uid, provider, model, "vision", status="error", detail=str(exc))
