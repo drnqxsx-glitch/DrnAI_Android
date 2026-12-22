@@ -38,7 +38,7 @@ tar -czf "$ARCHIVE" -C "$PROJECT_DIR" . || fail "Could not create backup."
 tar -tzf "$ARCHIVE" >/dev/null || fail "Backup archive validation failed."
 
 echo "Copying 3.8.0 source while preserving .env, SQLite databases and local backups..."
-python - "$SCRIPT_DIR" "$PROJECT_DIR" <<'PY'
+if ! python - "$SCRIPT_DIR" "$PROJECT_DIR" <<'PY'
 import shutil
 import sys
 from pathlib import Path
@@ -52,8 +52,9 @@ def ignore(directory, names):
     return [name for name in names if name in excluded or name.endswith((".sqlite", ".sqlite3", ".pyc"))]
 shutil.copytree(source, target, dirs_exist_ok=True, ignore=ignore)
 PY
-status=$?
-[[ $status -eq 0 ]] || fail "Source copy failed."
+then
+  fail "Source copy failed."
+fi
 
 cd "$PROJECT_DIR" || fail "Cannot enter project directory."
 python -m pip install -r requirements.txt || fail "Dependency installation failed."
