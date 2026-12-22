@@ -14,6 +14,7 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SupportAgent
+import coil.compose.AsyncImage
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -93,6 +94,10 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
     var userId by remember { mutableStateOf("") }
     var balance by remember { mutableStateOf("—") }
     var model by remember { mutableStateOf("—") }
+    var selectedCatalogProvider by remember { mutableStateOf("inferway") }
+    var modelCatalog by remember { mutableStateOf<JSONArray?>(null) }
+    var imagePrompt by remember { mutableStateOf("") }
+    var imageUrl by remember { mutableStateOf("") }
     var chatInput by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("برای شروع، در تلگرام دستور /app_pair را ارسال کنید.") }
     var busy by remember { mutableStateOf(false) }
@@ -185,8 +190,11 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                     StatCard("مدل فعال", model, Modifier.weight(1f), Icons.Default.Chat)
                 }
                 Spacer(Modifier.height(12.dp))
-                TabRow(selectedTabIndex = if (tab == "chat") 0 else 1, containerColor = Color.Transparent) {
-                    Tab(selected = tab == "chat", onClick = { tab = "chat" }, text = { Text("گفت‌وگو") }, icon = { Icon(Icons.Default.Chat, null) })
+                val tabIndex = when (tab) { "chat" -> 0; "image" -> 1; "models" -> 2; else -> 3 }
+                TabRow(selectedTabIndex = tabIndex, containerColor = Color.Transparent) {
+                    Tab(selected = tab == "chat", onClick = { tab = "chat" }, text = { Text("چت") }, icon = { Icon(Icons.Default.Chat, null) })
+                    Tab(selected = tab == "image", onClick = { tab = "image" }, text = { Text("تصویر") })
+                    Tab(selected = tab == "models", onClick = { tab = "models" }, text = { Text("مدل‌ها") })
                     Tab(selected = tab == "wallet", onClick = { tab = "wallet" }, text = { Text("کیف پول") }, icon = { Icon(Icons.Default.AccountBalanceWallet, null) })
                 }
                 Spacer(Modifier.height(10.dp))
@@ -228,6 +236,82 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                             }
                         }
                     ) { Text(if (busy) "در حال پاسخ..." else "ارسال پیام") }
+                } else if (tab == "models") {
+                    Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("انتخاب مدل رایگان", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        Text("مدل‌های پولی را فعلاً از ربات تلگرام انتخاب کن.", color = Color(0xFFB7C2DA))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("inferway", "apillmfree", "kitani").forEach { provider ->
+                                FilterChip(selected = selectedCatalogProvider == provider, onClick = {
+                                    selectedCatalogProvider = provider
+                                    scope.launch {
+                                        busy = true
+                                        try { modelCatalog = api("/v1/models?provider=$provider").optJSONArray("models"); status = "فهرست مدل‌ها دریافت شد." }
+                                        catch (e: Exception) { status = e.message ?: "دریافت مدل‌ها ناموفق بود." }
+                                        busy = false
+                                    }
+                                }, label = { Text(provider) })
+                            }
+                        }
+                        Button(onClick = {
+                            scope.launch {
+                                busy = true
+                                try { modelCatalog = api("/v1/models?provider=$selectedCatalogProvider").optJSONArray("models"); status = "فهرست مدل‌ها به‌روز شد." }
+                                catch (e: Exception) { status = e.message ?: "خطا" }
+                                busy = false
+                            }
+                        }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("دریافت فهرست مدل‌ها") }
+                        LazyColumn(Modifier.weight(1f)) {
+                            val items = modelCatalog
+                            if (items != null) {
+                                items(items.length()) { index ->
+                                    val item = items.optJSONObject(index) ?: JSONObject()
+                                    val modelId = item.optString("id")
+                                    Card(Modifier.fillMaxWidth().padding(vertical = 3.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                                        Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text(item.optString("label", modelId), fontWeight = FontWeight.SemiBold)
+                                                Text(item.optString("status"), color = Color(0xFF9BA7C4), fontSize = 11.sp)
+                                            }
+                                            TextButton(enabled = !busy, onClick = {
+                                                scope.launch {
+                                                    busy = true
+                                                    try {
+                                                        val result = api("/v1/models", "POST", JSONObject().put("provider", selectedCatalogProvider).put("model", modelId))
+                                                        model = result.optString("model_label", modelId)
+                                                        status = "مدل فعال تغییر کرد."
+                                                    } catch (e: Exception) { status = e.message ?: "تغییر مدل ناموفق بود." }
+                                                    busy = false
+                                                }
+                                            }) { Text("انتخاب") }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if (tab == "image") {
+                    Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("استودیو تصویر", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        OutlinedTextField(value = imagePrompt, onValueChange = { imagePrompt = it }, modifier = Modifier.fillMaxWidth(), label = { Text("توضیح تصویر") }, minLines = 2, maxLines = 4)
+                        Button(enabled = imagePrompt.isNotBlank() && !busy, onClick = {
+                            val prompt = imagePrompt.trim()
+                            imagePrompt = ""
+                            imageUrl = ""
+                            scope.launch {
+                                busy = true
+                                try {
+                                    val result = api("/v1/images", "POST", JSONObject().put("prompt", prompt))
+                                    imageUrl = result.optString("image_url")
+                                    status = if (result.optBoolean("pending")) "درخواست در صف است؛ شناسه: " + result.optString("job_id") else "تصویر آماده شد."
+                                } catch (e: Exception) { status = e.message ?: "تولید تصویر ناموفق بود." }
+                                busy = false
+                            }
+                        }, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "در حال تولید..." else "تولید تصویر رایگان") }
+                        if (imageUrl.isNotBlank()) {
+                            AsyncImage(model = imageUrl, contentDescription = "Generated image", modifier = Modifier.fillMaxWidth().weight(1f))
+                        }
+                    }
                 } else {
                     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(20.dp)) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
