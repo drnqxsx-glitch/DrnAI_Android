@@ -5,12 +5,14 @@ import asyncio
 from datetime import datetime, timezone, timedelta
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException, Depends, Header
+from fastapi import FastAPI, HTTPException, Depends, Header, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 import bot
 
-app = FastAPI(title="Drn AI Local API", version="0.1.0")
+app = FastAPI(title="Drn AI Local API", version="0.2.0")
+SESSION_IDLE_DAYS = max(1, min(365, int(os.getenv("APP_SESSION_IDLE_DAYS", "30"))))
+_PAIR_ATTEMPTS = {}
 # Native Android client calls loopback only. No wildcard network exposure is needed.
 app.add_middleware(
     CORSMiddleware,
@@ -40,24 +42,40 @@ async def current_user(authorization: Optional[str] = Header(default=None)) -> i
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(401, "ابتدا اپلیکیشن را با ربات تلگرام متصل کنید.")
     token = authorization[7:].strip()
-    if len(token) < 30:
+    if len(token) < 30 or len(token) > 256:
         raise HTTPException(401, "نشست نامعتبر است.")
     token_hash = digest(token)
-    now = utcnow().isoformat()
+    now_dt = utcnow()
+    now = now_dt.isoformat()
     with bot.db() as c:
-        row = c.execute("SELECT user_id FROM app_sessions WHERE token_hash=?", (token_hash,)).fetchone()
+        row = c.execute("SELECT user_id,last_used_at FROM app_sessions WHERE token_hash=?", (token_hash,)).fetchone()
         if not row:
             raise HTTPException(401, "نشست منقضی یا نامعتبر است؛ دوباره اتصال را انجام دهید.")
+        try:
+            last_used = datetime.fromisoformat(row["last_used_at"])
+            if last_used.tzinfo is None:
+                last_used = last_used.replace(tzinfo=timezone.utc)
+        except (TypeError, ValueError):
+            last_used = now_dt - timedelta(days=SESSION_IDLE_DAYS + 1)
+        if now_dt - last_used > timedelta(days=SESSION_IDLE_DAYS):
+            c.execute("DELETE FROM app_sessions WHERE token_hash=?", (token_hash,))
+            raise HTTPException(401, "نشست به دلیل عدم فعالیت منقضی شده است؛ دوباره اتصال را انجام دهید.")
         c.execute("UPDATE app_sessions SET last_used_at=? WHERE token_hash=?", (now, token_hash))
     return int(row["user_id"])
 
 @app.get("/health")
 async def health():
-    return {"ok": True, "service": "Drn AI Local API", "version": "0.1.0", "bot_version": bot.BOT_VERSION}
+    return {"ok": True, "service": "Drn AI Local API", "version": "0.2.0", "bot_version": bot.BOT_VERSION}
 
 @app.post("/v1/auth/pair")
-async def pair(req: PairRequest):
+async def pair(req: PairRequest, request: Request):
     now = utcnow()
+    client_ip = request.client.host if request.client else "unknown"
+    recent = [stamp for stamp in _PAIR_ATTEMPTS.get(client_ip, []) if now.timestamp() - stamp < 60]
+    if len(recent) >= 10:
+        raise HTTPException(429, "تعداد تلاش‌های اتصال زیاد است؛ یک دقیقه دیگر دوباره تلاش کنید.")
+    recent.append(now.timestamp())
+    _PAIR_ATTEMPTS[client_ip] = recent
     code_hash = digest(req.code)
     token = secrets.token_urlsafe(40)
     token_hash = digest(token)
@@ -83,6 +101,14 @@ async def pair(req: PairRequest):
         )
     return {"access_token": token, "token_type": "bearer", "user_id": uid}
 
+@app.delete("/v1/auth/session")
+async def revoke_session(uid: int = Depends(current_user), authorization: Optional[str] = Header(default=None)):
+    token = (authorization or "")[7:].strip()
+    with bot.db() as c:
+        c.execute("DELETE FROM app_sessions WHERE token_hash=? AND user_id=?", (digest(token), uid))
+    return {"ok": True}
+
+
 @app.get("/v1/me")
 async def me(uid: int = Depends(current_user)):
     lang = bot.get_user_lang(uid)
@@ -92,7 +118,7 @@ async def me(uid: int = Depends(current_user)):
         "language": lang,
         "wallet_tokens": round(w["balance_tenths"] / 10, 1),
         "bot_version": bot.BOT_VERSION,
-        "app_api_version": "0.1.0",
+        "app_api_version": "0.2.0",
     }
 
 @app.get("/v1/wallet")
@@ -202,14 +228,15 @@ async def chat(req: ChatRequest, uid: int = Depends(current_user)):
             "گفت‌وگوی VIP در اپلیکیشن هنوز فعال نشده؛ برای جلوگیری از تداخل تسویه کیف پول، فعلاً از ربات تلگرام استفاده کنید."
         )
 
-    now = asyncio.get_running_loop().time()
-    if now - _last_request.get(uid, 0) < 2.0:
-        raise HTTPException(429, "برای ارسال پیام بعدی کمی صبر کنید.")
     if bot.free_daily_left(uid, "text") <= 0 and uid != bot.ADMIN_ID:
         raise HTTPException(429, "سهمیه رایگان امروز تمام شده است.")
 
     lock = _chat_locks.setdefault(uid, asyncio.Lock())
     async with lock:
+        now = asyncio.get_running_loop().time()
+        if now - _last_request.get(uid, 0) < 2.0:
+            raise HTTPException(429, "برای ارسال پیام بعدی کمی صبر کنید.")
+        _last_request[uid] = now
         with bot.db() as c:
             rows = c.execute(
                 "SELECT role,content FROM app_chat_messages WHERE user_id=? ORDER BY id DESC LIMIT 12",
@@ -219,7 +246,6 @@ async def chat(req: ChatRequest, uid: int = Depends(current_user)):
         history.append({"role": "user", "content": prompt})
         bot.trim_history(history)
         messages = bot.with_system_prompt(history, lang=lang)
-        _last_request[uid] = asyncio.get_running_loop().time()
         try:
             answer, usage, used_model, headers, used_provider = await bot.chat_with_failover(
                 provider, messages, model, uid, None, True
