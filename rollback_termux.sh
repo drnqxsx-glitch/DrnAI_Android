@@ -9,7 +9,7 @@ if [ ! -d "$PROJECT" ]; then
 fi
 
 if [ -z "$STAMP" ]; then
-  latest="$(find "$PROJECT" -maxdepth 1 -type f -name 'bot.py.before_4_2_0_*' -printf '%f\n' 2>/dev/null | sed 's/^bot.py.before_4_2_0_//' | sort | tail -n 1)"
+  latest="$(ls -1 "$PROJECT"/bot.py.before_4_2_0_* 2>/dev/null | sed 's#^.*/bot.py.before_4_2_0_##' | sort | tail -n 1)"
   [ -n "$latest" ] || { echo "No 4.2.0 backup found."; exit 1; }
   STAMP="$latest"
 fi
