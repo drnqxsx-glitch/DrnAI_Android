@@ -220,13 +220,28 @@ def kaya_cost_to_wallet_tenths(usage):
     return toman_to_wallet_tenths(apply_profit(cost * kaya_credit_toman_rate()))
 
 
-def wallet_settle(user_id, reserved_tenths, final_tenths, kind, description):
-    """Adjust an existing reservation to actual cost without changing request counters."""
+def wallet_settle(user_id, reserved_tenths, final_tenths, kind, description, settlement_key=None):
+    """Settle a reservation once; repeated calls with the same key are harmless."""
     reserved_tenths, final_tenths = int(reserved_tenths), int(final_tenths)
+    if reserved_tenths < 0 or final_tenths < 0:
+        raise ValueError("Settlement amounts cannot be negative")
+    key = str(settlement_key or f"legacy-settle:{user_id}:{secrets.token_hex(16)}").strip()
     delta = final_tenths - reserved_tenths
     shortfall = 0
     now = datetime.now(timezone.utc).isoformat()
     with db() as c:
+        cur = c.execute(
+            "INSERT OR IGNORE INTO wallet_settlements(settlement_key,user_id,reserved_tenths,final_tenths,created_at) VALUES(?,?,?,?,?)",
+            (key, int(user_id), reserved_tenths, final_tenths, now),
+        )
+        if cur.rowcount != 1:
+            prior = c.execute(
+                "SELECT user_id,reserved_tenths,final_tenths,shortfall_tenths FROM wallet_settlements WHERE settlement_key=?",
+                (key,),
+            ).fetchone()
+            if not prior or int(prior["user_id"]) != int(user_id) or int(prior["reserved_tenths"]) != reserved_tenths or int(prior["final_tenths"]) != final_tenths:
+                raise RuntimeError("Settlement idempotency key was reused with different values")
+            return True, int(prior["shortfall_tenths"])
         if delta > 0:
             c.execute("INSERT OR IGNORE INTO wallets(user_id) VALUES(?)", (user_id,))
             cur = c.execute(
@@ -238,12 +253,12 @@ def wallet_settle(user_id, reserved_tenths, final_tenths, kind, description):
                 avail = int(row[0]) if row else 0
                 take = min(delta, max(0, avail))
                 shortfall = delta - take
-                if shortfall > 0:
-                    description = f"{description} [shortfall={shortfall}; partial debit]"
-                    delta = take
                 if take > 0:
                     c.execute("UPDATE wallets SET balance_tenths=balance_tenths-?, spent_tenths=spent_tenths+? WHERE user_id=?",
                               (take, take, user_id))
+                if shortfall > 0:
+                    description = f"{description} [shortfall={shortfall}; partial debit]"
+                delta = take
         elif delta < 0:
             refund = -delta
             c.execute("UPDATE wallets SET balance_tenths=balance_tenths+?, spent_tenths=MAX(0,spent_tenths-?) WHERE user_id=?",
@@ -251,6 +266,7 @@ def wallet_settle(user_id, reserved_tenths, final_tenths, kind, description):
         if delta:
             c.execute("INSERT INTO wallet_transactions(user_id,delta_tenths,kind,description,created_at) VALUES(?,?,?,?,?)",
                       (user_id, -delta, "settlement", description[:500], now))
+        c.execute("UPDATE wallet_settlements SET shortfall_tenths=? WHERE settlement_key=?", (shortfall, key))
     return True, shortfall
 BANK_DETAILS = os.getenv("BANK_DETAILS", "اطلاعات پرداخت هنوز توسط مدیر تنظیم نشده است.").strip()
 PAYMENT_NOTE = os.getenv("PAYMENT_NOTE", "").strip()
@@ -449,6 +465,11 @@ def init_db():
         c.execute("CREATE INDEX IF NOT EXISTS idx_payment_status_created ON payment_requests(status, created_at)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_usage_user_ts ON usage(user_id, ts)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_wallet_tx_user ON wallet_transactions(user_id, id)")
+        c.execute("""CREATE TABLE IF NOT EXISTS wallet_settlements (
+            settlement_key TEXT PRIMARY KEY, user_id INTEGER NOT NULL,
+            reserved_tenths INTEGER NOT NULL, final_tenths INTEGER NOT NULL,
+            shortfall_tenths INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+        )""")
         c.execute("""CREATE TABLE IF NOT EXISTS wallet_credit_events (
             idempotency_key TEXT PRIMARY KEY, user_id INTEGER NOT NULL,
             tokens INTEGER NOT NULL, description TEXT NOT NULL DEFAULT '',
@@ -3526,7 +3547,8 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     await status_msg.edit_text(t(lang, "img_no_cost_info"))
                 else:
                     _, shortfall = wallet_settle(user_id, image_balance, final_cost, "image",
-                                  (t(lang, "img_settle_desc", model=image_model, src=img_src, tenths=final_cost, note=img_note) if lang == "en" else f"تسویه تصویر {image_model}; src={img_src}; wallet_tenths={final_cost}; {img_note}"))
+                                  (t(lang, "img_settle_desc", model=image_model, src=img_src, tenths=final_cost, note=img_note) if lang == "en" else f"تسویه تصویر {image_model}; src={img_src}; wallet_tenths={final_cost}; {img_note}"),
+                                  settlement_key=f"image:{user_id}:{int(image_started_at.timestamp() * 1000000)}")
                     image_reservation_open = False
                     effective_sale = max(0, final_cost - shortfall)
                     vip_daily_add(user_id, effective_sale)
@@ -3704,7 +3726,8 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 paid_text_reserved = False
                 raise RuntimeError("اطلاعات هزینه این پاسخ دریافت نشد؛ هزینه‌ای کسر نشد و رزرو آزاد شد.")
             _, shortfall = wallet_settle(user_id, reserve_tenths, actual_tenths, "text",
-                          f"تسویه هزینه متن {active_model}; src={bill_src}; wallet_tenths={actual_tenths}; {bill_note}")
+                          f"تسویه هزینه متن {active_model}; src={bill_src}; wallet_tenths={actual_tenths}; {bill_note}",
+                          settlement_key=f"text:{user_id}:{int(req_started.timestamp() * 1000000)}")
             paid_text_reserved = False
             effective_sale = max(0, actual_tenths - shortfall)
             vip_daily_add(user_id, effective_sale)
