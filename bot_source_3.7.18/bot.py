@@ -2360,6 +2360,19 @@ async def cancel_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data.pop("awaiting_broadcast_message", None)
     await update.effective_message.reply_text("عملیات لغو شد.")
 
+async def assistant_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    lang = get_user_lang(update.effective_user.id, context)
+    await update.effective_message.reply_text(
+        "دستیار موردنظر را انتخاب کن:" if lang == "fa" else "Choose an assistant:",
+        reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton("💻 برنامه‌نویسی" if lang == "fa" else "💻 Coding", callback_data="assistant:code")],
+            [InlineKeyboardButton("🌍 ترجمه" if lang == "fa" else "🌍 Translation", callback_data="assistant:translate")],
+            [InlineKeyboardButton("✍️ نویسندگی و محتوا" if lang == "fa" else "✍️ Writing & Content", callback_data="assistant:writer")],
+            [InlineKeyboardButton("📊 تحلیل و پژوهش" if lang == "fa" else "📊 Analysis", callback_data="assistant:analyst")],
+            [InlineKeyboardButton("💬 عمومی" if lang == "fa" else "💬 General", callback_data="assistant:general")],
+        ]),
+    )
+
 async def survey_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     lang = get_user_lang(update.effective_user.id, context)
     await update.effective_message.reply_text(
@@ -4378,6 +4391,8 @@ ADMIN_COMMANDS_HELP = [
     ("/backup", "بک‌آپ فوری دیتابیس", "ایجاد نسخه پشتیبان SQLite از دیتابیس فعلی و ارسال فایل آن به ادمین."),
     ("/websearch", "تنظیمات جست‌وجوی وب VIP", "نمایش یا تغییر وضعیت PAID_WEB_SEARCH_ENABLED و حالت‌های جست‌وجوی وب در پنل مدیریت."),
     ("/health", "وضعیت سلامت سیستم", "بررسی سریع وضعیت دیتابیس، درگاه پرداخت، صف فاکتورها و سن آخرین بک‌آپ."),
+    ("/tickets", "تیکت‌های پشتیبانی", "فهرست تیکت‌های باز کاربران؛ پاسخ با /ticket_reply ID متن."),
+    ("/broadcast", "ارسال کمپین", "ارسال پیام همگانی با پیش‌نمایش و تأیید نهایی؛ فقط مدیر مجاز است."),
 ]
 
 def admin_panel_keyboard(lang="fa"):
@@ -5178,6 +5193,7 @@ def main():
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("app_pair", app_pair_command))
     app.add_handler(CommandHandler("survey", survey_command))
+    app.add_handler(CommandHandler("assistant", assistant_command))
     app.add_handler(CommandHandler("newchat", newchat_command))
     app.add_handler(CommandHandler("chats", chats_command))
     app.add_handler(CommandHandler("switchchat", switchchat_command))
