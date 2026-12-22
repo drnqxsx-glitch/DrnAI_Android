@@ -3,7 +3,11 @@ package com.drnai.app
 import android.os.Bundle
 import android.content.Intent
 import android.net.Uri
+import android.util.Base64
+import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -112,9 +116,37 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
     var conversationId by remember { mutableStateOf("default") }
     var conversations by remember { mutableStateOf<JSONArray?>(null) }
     var conversationMenu by remember { mutableStateOf(false) }
+    var documentId by remember { mutableStateOf("") }
+    var documentName by remember { mutableStateOf("") }
     var isAdmin by remember { mutableStateOf(false) }
     var adminSummary by remember { mutableStateOf<JSONObject?>(null) }
     val localContext = LocalContext.current
+    val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                busy = true
+                try {
+                    val bytes = withContext(Dispatchers.IO) {
+                        localContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                            ?: throw IOException("خواندن فایل ممکن نشد.")
+                    }
+                    if (bytes.size > 8 * 1024 * 1024) throw IOException("حجم فایل بیش از ۸ مگابایت است.")
+                    val name = localContext.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                        val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (cursor.moveToFirst() && index >= 0) cursor.getString(index) else null
+                    } ?: "document.txt"
+                    val result = api(
+                        "/v1/documents", "POST",
+                        JSONObject().put("filename", name).put("content_base64", Base64.encodeToString(bytes, Base64.NO_WRAP))
+                    )
+                    documentId = result.optString("document_id")
+                    documentName = result.optString("filename", name)
+                    status = "فایل $documentName آمادهٔ تحلیل است."
+                } catch (e: Exception) { status = e.message ?: "بارگذاری فایل ناموفق بود." }
+                busy = false
+            }
+        }
+    }
     var chatInput by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("برای شروع، در تلگرام دستور /app_pair را ارسال کنید.") }
     var busy by remember { mutableStateOf(false) }
@@ -281,6 +313,14 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                             }
                         }) { Text("+ گفت‌وگوی جدید") }
                     }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(enabled = !busy, onClick = {
+                            documentPicker.launch(arrayOf("application/pdf", "text/plain", "text/markdown", "text/csv", "application/json"))
+                        }) { Text(if (documentName.isBlank()) "پیوست فایل" else "فایل: $documentName") }
+                        if (documentId.isNotBlank()) {
+                            TextButton(onClick = { documentId = ""; documentName = "" }) { Text("حذف") }
+                        }
+                    }
                     LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(lines) { line ->
                             val mine = line.role == "user"
@@ -308,7 +348,10 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                             scope.launch {
                                 busy = true
                                 try {
-                                    val result = api("/v1/chat", "POST", JSONObject().put("message", msg).put("conversation_id", conversationId))
+                                    val requestBody = JSONObject().put("message", msg).put("conversation_id", conversationId)
+                                    if (documentId.isNotBlank()) requestBody.put("document_id", documentId.toLong())
+                                    val result = api("/v1/chat", "POST", requestBody)
+                                    documentId = ""; documentName = ""
                                     lines.add(ChatLine("assistant", result.optString("answer")))
                                     balance = api("/v1/wallet").optString("balance", balance)
                                 } catch (e: Exception) {
