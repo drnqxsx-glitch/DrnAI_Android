@@ -12,7 +12,7 @@ if [ ! -d "$PROJECT" ] || [ ! -f "$PROJECT/bot.py" ]; then
   exit 1
 fi
 
-for file in "$SOURCE_DIR/backend/bot.py" "$SOURCE_DIR/backend/api_server.py" "$SOURCE_DIR/backend/requirements.txt" "$SOURCE_DIR/backend/start_api.sh"; do
+for file in "$SOURCE_DIR/backend/bot.py" "$SOURCE_DIR/backend/api_server.py" "$SOURCE_DIR/backend/requirements.txt" "$SOURCE_DIR/backend/start_api.sh" "$SOURCE_DIR/bot_source_3.7.18/requirements.txt"; do
   [ -f "$file" ] || { echo "Missing source file: $file"; exit 1; }
 done
 
@@ -53,6 +53,9 @@ cp "$SOURCE_DIR/backend/requirements.txt" "$API_DIR/requirements.txt"
 cp "$SOURCE_DIR/backend/start_api.sh" "$API_DIR/start_api.sh"
 cp "$SOURCE_DIR/backend/bot.py" "$PROJECT/bot.py"
 chmod +x "$API_DIR/start_api.sh"
+
+echo "Installing Telegram bot dependencies (including PDF extraction)..."
+python -m pip install -r "$SOURCE_DIR/bot_source_3.7.18/requirements.txt"
 
 echo "Preparing isolated API environment..."
 python -m venv --system-site-packages "$API_DIR/.venv"
