@@ -32,6 +32,7 @@ jobs:
       - name: Validate Termux shell scripts
         run: |
           bash -n install_termux.sh
+          bash -n rollback_termux.sh
           bash -n backend/start_api.sh
       - name: Compile Python sources
         run: |
