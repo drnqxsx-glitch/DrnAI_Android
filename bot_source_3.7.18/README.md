@@ -14,13 +14,14 @@ python -m py_compile bot.py
 python bot.py
 ```
 
-Required: `TELEGRAM_BOT_TOKEN` and `ADMIN_ID`. Provider API keys are optional and depend on enabled services. Store credentials only in the local `.env` file or environment variables.
+Required: `TELEGRAM_BOT_TOKEN` and `ADMIN_ID`. Provider API keys are optional and depend on enabled services.\n\nOptional image vision is disabled by default. To enable it, set `VISION_MODELS` only to provider/model IDs you have verified accept image input, for example `VISION_MODELS=provider:model-a,model-b`. Supported file analysis accepts text, Markdown, CSV, JSON, LOG and PDF documents up to 8 MB (PDF extraction is capped at 80 pages and 30,000 characters). Store credentials only in the local `.env` file or environment variables.
 
 ## Main commands
 
 - `/start` — open the bot and select language.
 - `/reset` — clear the current conversation history.
 - `/jobs` — check pending image-generation jobs.
+- `/assistant` — choose coding, translation, writing, analysis or general assistant mode.
 - `/app_pair` — pair the Android client using a one-time code.
 - `/survey` — rate the bot and submit feedback.
 - `/support` (main-menu button) — submit a support ticket.
@@ -44,4 +45,4 @@ python -m py_compile bot.py
 python -m unittest discover -s tests -v
 ```
 
-Admin campaigns require an explicit confirmation before delivery. Feedback is limited to one rating per user per Tehran calendar day. Support tickets are stored in the shared SQLite database and can be answered from Telegram.\n\nThe repository CI checks supported Python versions and builds the Android debug APK. A passing syntax/unit-test workflow is necessary but does not replace provider integration tests, payment sandbox tests, Android build verification, or a staged production rollout.
+Admin campaigns require an explicit confirmation before delivery. Feedback is limited to one rating per user per Tehran calendar day. Support tickets are stored in the shared SQLite database and can be answered from Telegram.\n\nConversation history is persisted per user/provider and `/reset` clears both in-memory and stored history. The bot also includes specialized assistant presets, a feedback survey, support tickets with admin replies, and broadcast campaigns that require preview and explicit confirmation.\n\nThe repository CI checks supported Python versions and builds the Android debug APK. A passing syntax/unit-test workflow is necessary but does not replace provider integration tests, payment sandbox tests, Android build verification, or a staged production rollout.
