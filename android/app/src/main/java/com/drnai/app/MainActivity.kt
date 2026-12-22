@@ -112,6 +112,8 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
     var conversationId by remember { mutableStateOf("default") }
     var conversations by remember { mutableStateOf<JSONArray?>(null) }
     var conversationMenu by remember { mutableStateOf(false) }
+    var isAdmin by remember { mutableStateOf(false) }
+    var adminSummary by remember { mutableStateOf<JSONObject?>(null) }
     val localContext = LocalContext.current
     var chatInput by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("برای شروع، در تلگرام دستور /app_pair را ارسال کنید.") }
@@ -139,6 +141,7 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
     suspend fun refresh() {
         val me = api("/v1/me")
         userId = me.optString("user_id")
+        isAdmin = me.optBoolean("is_admin", false)
         val w = api("/v1/wallet")
         balance = w.optString("balance", "—")
         val m = api("/v1/models")
@@ -206,12 +209,23 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                     StatCard("مدل فعال", model, Modifier.weight(1f), Icons.Default.Chat)
                 }
                 Spacer(Modifier.height(12.dp))
-                val tabIndex = when (tab) { "chat" -> 0; "image" -> 1; "models" -> 2; else -> 3 }
+                val tabIndex = when (tab) { "chat" -> 0; "image" -> 1; "models" -> 2; "wallet" -> 3; else -> 4 }
                 TabRow(selectedTabIndex = tabIndex, containerColor = Color.Transparent) {
                     Tab(selected = tab == "chat", onClick = { tab = "chat" }, text = { Text("چت") }, icon = { Icon(Icons.Default.Chat, null) })
                     Tab(selected = tab == "image", onClick = { tab = "image" }, text = { Text("تصویر") })
                     Tab(selected = tab == "models", onClick = { tab = "models" }, text = { Text("مدل‌ها") })
                     Tab(selected = tab == "wallet", onClick = { tab = "wallet" }, text = { Text("کیف پول") }, icon = { Icon(Icons.Default.AccountBalanceWallet, null) })
+                    if (isAdmin) {
+                        Tab(selected = tab == "admin", onClick = {
+                            tab = "admin"
+                            scope.launch {
+                                busy = true
+                                try { adminSummary = api("/v1/admin/overview"); status = "گزارش مدیریت به‌روز شد." }
+                                catch (e: Exception) { status = e.message ?: "دریافت گزارش مدیریت ناموفق بود." }
+                                busy = false
+                            }
+                        }, text = { Text("مدیریت") })
+                    }
                 }
                 Spacer(Modifier.height(10.dp))
                 if (tab == "chat") {
@@ -304,6 +318,46 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                             }
                         }
                     ) { Text(if (busy) "در حال پاسخ..." else "ارسال پیام") }
+                } else if (tab == "admin" && isAdmin) {
+                    Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("داشبورد مدیریت Drn AI", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        Button(enabled = !busy, onClick = {
+                            scope.launch {
+                                busy = true
+                                try { adminSummary = api("/v1/admin/overview"); status = "گزارش به‌روز شد." }
+                                catch (e: Exception) { status = e.message ?: "خطا" }
+                                busy = false
+                            }
+                        }, modifier = Modifier.fillMaxWidth()) { Text("به‌روزرسانی آمار") }
+                        val data = adminSummary
+                        if (data != null) {
+                            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                val metrics = listOf(
+                                    "کل کاربران" to data.optString("users_total"),
+                                    "فعال ۲۴ ساعت" to data.optString("active_24h"),
+                                    "فعال ۷ روز" to data.optString("active_7d"),
+                                    "کل درخواست‌ها" to data.optString("requests_total"),
+                                    "درخواست ناموفق" to data.optString("requests_failed"),
+                                    "پرداخت‌های در انتظار" to data.optString("payments_pending"),
+                                    "واریزی تأییدشده (ریال)" to data.optString("approved_rial"),
+                                    "تیکت‌های باز" to data.optString("support_open"),
+                                    "میانگین بازخورد" to data.optString("feedback_average"),
+                                    "سود ثبت‌شده (توکن)" to data.optString("profit_tokens"),
+                                    "هزینه ثبت‌شده ارائه‌دهنده (تومان)" to data.optString("provider_cost_toman")
+                                )
+                                items(metrics) { metric ->
+                                    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                                        Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text(metric.first, color = Color(0xFFB7C2DA))
+                                            Text(metric.second, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            Text("برای مشاهده گزارش، دکمه به‌روزرسانی آمار را بزن.", color = Color(0xFFB7C2DA))
+                        }
+                    }
                 } else if (tab == "models") {
                     Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("انتخاب مدل رایگان", fontSize = 20.sp, fontWeight = FontWeight.Bold)
