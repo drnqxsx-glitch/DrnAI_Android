@@ -39,9 +39,10 @@ The Android backend supports pairing/session revocation and expiry, account and 
 - `POST /v1/wallet/invoice/{tokens}`, `POST /v1/wallet/invoice/{invoice_id}/verify`
 - `GET /v1/models`, `GET /v1/models?provider=inferway|apillmfree|kitani`, `POST /v1/models`
 - `GET /v1/conversations`, `POST /v1/conversations`, `DELETE /v1/conversations/{id}`
-- `POST /v1/chat`, `GET /v1/history?conversation_id=...`, `DELETE /v1/history?conversation_id=...`
+- `POST /v1/documents`, `DELETE /v1/documents/{id}` (TXT/PDF/MD/CSV/JSON/LOG, 8 MB limit)
+- `POST /v1/chat` (optional document and conversation IDs), `GET /v1/history?conversation_id=...`, `DELETE /v1/history?conversation_id=...`
 - `POST /v1/images` (free AI Horde only)
 - `GET /v1/support`, `POST /v1/support`
 - `GET /v1/admin/overview`, `GET /v1/admin/support`, `POST /v1/admin/support/reply` (admin only)
 
-The Android app includes chat, multiple conversations, free model selection, free image generation, wallet invoice creation/verification, support ticket submission/tracking, and an admin analytics dashboard. Payment approval is never inferred from returning from the gateway: the server verifies the invoice with the payment provider.
+The Android app includes chat, multiple conversations, document upload/analysis, free model selection, free image generation, wallet invoice creation/verification, support ticket submission/tracking, and an admin analytics dashboard. Payment approval is never inferred from returning from the gateway: the server verifies the invoice with the payment provider.
