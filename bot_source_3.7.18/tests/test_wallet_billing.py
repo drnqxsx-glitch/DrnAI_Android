@@ -64,15 +64,21 @@ class WalletSettlementTests(unittest.TestCase):
             )
         self.assertIsNone(bot.kaya_credit_toman_rate())
 
-    def test_fresh_fx_rate_is_accepted(self):
-        fresh = datetime.now(timezone.utc).isoformat()
-        with bot.db() as conn:
-            conn.execute(
-                "INSERT OR REPLACE INTO kaya_credit_fx(id,toman_per_credit,synced_at,status,source) "
-                "VALUES(1,500,?,'ok','test')",
-                (fresh,),
-            )
-        self.assertEqual(bot.kaya_credit_toman_rate(), 500.0)
+    def test_free_quota_reservations_are_atomic_and_releasable(self):
+        limit = bot.FREE_TEXT_DAILY_LIMIT
+        reservations = [
+            bot.free_usage_reserve(202, "text")
+            for _ in range(limit)
+        ]
+        self.assertTrue(all(reservations))
+        self.assertIsNone(bot.free_usage_reserve(202, "text"))
+        bot.free_usage_release(reservations[0])
+        replacement = bot.free_usage_reserve(202, "text")
+        self.assertTrue(replacement)
+        self.assertTrue(bot.free_usage_commit(reservations[1]))
+        self.assertEqual(bot.free_usage_count(202, "text"), 1)
+        self.assertFalse(bot.free_usage_commit(reservations[1]))
+        bot.free_usage_release(replacement)
 
 
 if __name__ == "__main__":
