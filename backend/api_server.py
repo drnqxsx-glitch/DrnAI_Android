@@ -215,7 +215,18 @@ async def verify_invoice(invoice_id: int, uid: int = Depends(current_user)):
     return {"ok": True, "status": "approved", "tokens": int(req["tokens"]), "reference": str(ref_id)}
 
 @app.get("/v1/models")
-async def models(uid: int = Depends(current_user)):
+async def models(provider: Optional[str] = None, uid: int = Depends(current_user)):
+    if provider is not None:
+        if provider not in {"inferway", "apillmfree", "kitani"}:
+            raise HTTPException(400, "این سرویس در فهرست مدل‌های قابل انتخاب اپلیکیشن نیست.")
+        try:
+            catalog = await bot.fetch_provider_models(provider)
+        except Exception as exc:
+            raise HTTPException(502, f"دریافت فهرست مدل‌ها ناموفق بود: {str(exc)[:300]}")
+        return {
+            "provider": provider,
+            "models": [{"id": str(item[0]), "label": bot.short_model_name(str(item[0])), "status": str(item[2])} for item in catalog],
+        }
     provider = bot.selected_provider(uid)
     model = bot.selected_model(uid, provider)
     return {
