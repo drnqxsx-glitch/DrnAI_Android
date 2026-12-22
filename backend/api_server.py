@@ -61,6 +61,11 @@ class SupportTicketRequest(BaseModel):
     subject: str = Field(min_length=3, max_length=120)
     message: str = Field(min_length=5, max_length=4000)
 
+class SupportReplyRequest(BaseModel):
+    ticket_id: int = Field(gt=0)
+    reply: str = Field(min_length=2, max_length=4000)
+    status: str = Field(default="answered", pattern="^(answered|closed|open)$")
+
 async def current_user(authorization: Optional[str] = Header(default=None)) -> int:
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(401, "ابتدا اپلیکیشن را با ربات تلگرام متصل کنید.")
@@ -398,6 +403,30 @@ async def support(uid: int = Depends(current_user)):
             (uid,),
         ).fetchall()
     return {"tickets": [dict(row) for row in rows], "contact": "https://t.me/Drnqx"}
+
+@app.get("/v1/admin/support")
+async def admin_support(uid: int = Depends(current_user)):
+    if uid != bot.ADMIN_ID:
+        raise HTTPException(403, "دسترسی مدیریت لازم است.")
+    with bot.db() as c:
+        rows = c.execute(
+            "SELECT id,user_id,subject,message,status,admin_reply,created_at,updated_at FROM support_tickets ORDER BY id DESC LIMIT 100"
+        ).fetchall()
+    return {"tickets": [dict(row) for row in rows]}
+
+@app.post("/v1/admin/support/reply")
+async def admin_support_reply(req: SupportReplyRequest, uid: int = Depends(current_user)):
+    if uid != bot.ADMIN_ID:
+        raise HTTPException(403, "دسترسی مدیریت لازم است.")
+    now = utcnow().isoformat()
+    with bot.db() as c:
+        cur = c.execute(
+            "UPDATE support_tickets SET admin_reply=?,status=?,updated_at=? WHERE id=?",
+            (req.reply.strip(), req.status, now, req.ticket_id),
+        )
+        if cur.rowcount != 1:
+            raise HTTPException(404, "درخواست پشتیبانی پیدا نشد.")
+    return {"ok": True, "ticket_id": req.ticket_id, "status": req.status}
 
 @app.post("/v1/support")
 async def create_support_ticket(req: SupportTicketRequest, uid: int = Depends(current_user)):
