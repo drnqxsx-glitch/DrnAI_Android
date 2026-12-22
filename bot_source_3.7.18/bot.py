@@ -10,6 +10,7 @@ import sqlite3
 import glob
 import math
 import io
+import base64
 from html.parser import HTMLParser
 from html import unescape
 from datetime import datetime, timezone, timedelta
@@ -97,6 +98,23 @@ INFERWAY_API_KEY = os.getenv("INFERWAY_API_KEY", "").strip()
 KITANI_API_KEY = os.getenv("KITANI_API_KEY", "").strip()
 HORDE_API_KEY = os.getenv("HORDE_API_KEY", "0000000000").strip()
 APILLMFREE_API_KEY = os.getenv("APILLMFREE_API_KEY", "").strip()
+# Explicit allow-list: VISION_MODELS="provider:model-a,model-b;other:model-c".
+# Vision stays disabled unless the operator confirms the provider/model supports image input.
+def parse_vision_models(raw: str):
+    result = {}
+    for entry in (raw or "").split(";"):
+        if ":" not in entry:
+            continue
+        provider, models = entry.split(":", 1)
+        provider = provider.strip()
+        if provider not in {"inferway", "apillmfree", "kitani"}:
+            continue
+        values = {item.strip() for item in models.split(",") if item.strip()}
+        if values:
+            result[provider] = values
+    return result
+
+VISION_MODELS = parse_vision_models(os.getenv("VISION_MODELS", ""))
 KAYA_API_KEY = os.getenv("KAYA_API_KEY", "").strip()
 DB_PATH = os.getenv("DB_PATH", "bot_usage.sqlite3")
 ALERT_THRESHOLD_PERCENT = float(os.getenv("ALERT_THRESHOLD_PERCENT", "20"))
@@ -3658,6 +3676,65 @@ def extract_document_text(filename: str, raw: bytes) -> str:
         return "\\n".join(pages)
     raise RuntimeError("قالب فایل پشتیبانی نمی‌شود. فایل TXT، PDF، MD، CSV یا JSON بفرست.")
 
+async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    message = update.effective_message
+    if not message or not message.photo:
+        return
+    uid = update.effective_user.id
+    lang = get_user_lang(uid, context)
+    provider = selected_provider(uid)
+    if provider == "kaya":
+        await message.reply_text("تحلیل تصویر با مدل پولی تا زمان یکپارچه‌شدن تسویهٔ چندپردازه‌ای فعال نیست؛ از مدل رایگانِ دارای قابلیت Vision استفاده کن.")
+        return
+    model = selected_model(uid, provider)
+    if model not in VISION_MODELS.get(provider, set()):
+        await message.reply_text(
+            "قابلیت تحلیل تصویر برای مدل فعال تأیید نشده است. مدیر باید مدل سازگار را در VISION_MODELS فایل .env مجاز کند."
+        )
+        return
+    if free_daily_left(uid, "text") <= 0 and uid != ADMIN_ID:
+        await message.reply_text(t(lang, "txt_free_limit", lim=FREE_TEXT_DAILY_LIMIT))
+        return
+    left = free_cooldown_left(context, uid, "text")
+    if left:
+        await message.reply_text(f"برای درخواست بعدی {left} ثانیه صبر کن.")
+        return
+    photo = message.photo[-1]
+    if int(photo.file_size or 0) > 4 * 1024 * 1024:
+        await message.reply_text("حجم تصویر بیش از ۴ مگابایت است.")
+        return
+    status = await message.reply_text("در حال بررسی تصویر…")
+    try:
+        tg_file = await context.bot.get_file(photo.file_id)
+        buffer = io.BytesIO()
+        await tg_file.download_to_memory(out=buffer)
+        raw = buffer.getvalue()
+        if len(raw) > 4 * 1024 * 1024:
+            raise RuntimeError("حجم تصویر بیش از حد مجاز است.")
+        encoded = base64.b64encode(raw).decode("ascii")
+        mime = "image/jpeg"
+        prompt = (message.caption or "").strip() or "این تصویر را با جزئیات توصیف و تحلیل کن."
+        history = load_chat_history(uid, provider)
+        user_text = f"[تصویر پیوست شد] {prompt}"
+        vision_message = {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": prompt},
+                {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{encoded}"}},
+            ],
+        }
+        messages = with_system_prompt(history + [vision_message], lang=lang, assistant_mode=context.user_data.get("assistant_mode", "general"))
+        answer, usage, used_model, headers = await chat_completion(provider, messages, model=model, user_id=uid)
+        history.extend([{"role": "user", "content": user_text}, {"role": "assistant", "content": answer}])
+        trim_history(history)
+        save_chat_history(uid, provider, history)
+        record_usage(uid, provider, used_model, "vision", usage, "ok", detail="Telegram image analysis")
+        free_usage_add(uid, "text")
+        await status.edit_text(answer[:3900])
+    except Exception as exc:
+        record_usage(uid, provider, model, "vision", status="error", detail=str(exc))
+        await status.edit_text(f"تحلیل تصویر ناموفق بود: {html_escape(str(exc)[:700])}", parse_mode="HTML")
+
 async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE):
     message = update.effective_message
     if not message or not message.document:
@@ -5038,6 +5115,7 @@ def main():
     app.add_handler(CommandHandler("websearch", websearch_command))
     app.add_handler(CommandHandler("health", health_command))
     app.add_handler(CallbackQueryHandler(menu_callback))
+    app.add_handler(MessageHandler(filters.PHOTO, handle_photo))
     app.add_handler(MessageHandler(filters.Document.ALL, handle_document))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
     print(f"Drn AI v{BOT_VERSION} started...")
