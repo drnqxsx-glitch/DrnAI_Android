@@ -117,6 +117,77 @@ class WalletBillingTests(unittest.TestCase):
             ).fetchone()[0]
         self.assertEqual(count, 1)
 
+    def test_wallet_credit_key_prevents_duplicate_welcome_credit(self):
+        first = bot.wallet_add_tokens(101, 25, "welcome", payment_id="welcome:101")
+        second = bot.wallet_add_tokens(101, 25, "welcome retry", payment_id="welcome:101")
+        self.assertTrue(first)
+        self.assertFalse(second)
+        self.assertEqual(self.balance(), (1250, 0))
+        with bot.db() as conn:
+            count = conn.execute(
+                "SELECT COUNT(*) FROM wallet_transactions WHERE user_id=101 AND description='welcome'"
+            ).fetchone()[0]
+        self.assertEqual(count, 1)
+
+    def test_promo_redemption_and_wallet_credit_are_one_time(self):
+        with bot.db() as conn:
+            conn.execute(
+                "INSERT INTO promo_codes(code,tokens,max_uses,used_count,active,created_at) VALUES('ONCE',10,1,0,1,?)",
+                (datetime.now(timezone.utc).isoformat(),),
+            )
+        first = bot.redeem_promo_code(101, "ONCE")
+        second = bot.redeem_promo_code(101, "ONCE")
+        self.assertTrue(first[0])
+        self.assertFalse(second[0])
+        self.assertEqual(self.balance(), (1100, 0))
+        with bot.db() as conn:
+            used = conn.execute("SELECT used_count FROM promo_codes WHERE code='ONCE'").fetchone()[0]
+            credits = conn.execute(
+                "SELECT COUNT(*) FROM wallet_credit_keys WHERE credit_key='promo:ONCE:101'"
+            ).fetchone()[0]
+        self.assertEqual(used, 1)
+        self.assertEqual(credits, 1)
+
+    def test_promo_credit_failure_rolls_back_redemption_and_quota(self):
+        with bot.db() as conn:
+            conn.execute(
+                "INSERT INTO promo_codes(code,tokens,max_uses,used_count,active,created_at) VALUES('ROLLBACK',10,1,0,1,?)",
+                (datetime.now(timezone.utc).isoformat(),),
+            )
+            conn.execute("DROP TABLE wallet_transactions")
+        with self.assertRaises(Exception):
+            bot.redeem_promo_code(101, "ROLLBACK")
+        with bot.db() as conn:
+            used = conn.execute("SELECT used_count FROM promo_codes WHERE code='ROLLBACK'").fetchone()[0]
+            redemptions = conn.execute(
+                "SELECT COUNT(*) FROM promo_redemptions WHERE code='ROLLBACK' AND user_id=101"
+            ).fetchone()[0]
+            credit_keys = conn.execute(
+                "SELECT COUNT(*) FROM wallet_credit_keys WHERE credit_key='promo:ROLLBACK:101'"
+            ).fetchone()[0]
+        self.assertEqual((used, redemptions, credit_keys), (0, 0, 0))
+        self.assertEqual(self.balance(), (1000, 0))
+
+    def test_paid_ledger_uses_decimal_cost_and_marks_unknown_profit(self):
+        bot.record_paid_ledger(
+            101, "text", "test/model", "usage.cost", 17,
+            detail="actual_cost_toman=125.00"
+        )
+        with bot.db() as conn:
+            row = conn.execute(
+                "SELECT provider_cost_toman,sale_tenths,profit_tenths,detail FROM paid_ledger WHERE user_id=101"
+            ).fetchone()
+        self.assertEqual(row["provider_cost_toman"], 125.0)
+        self.assertEqual(row["sale_tenths"], 17)
+        self.assertEqual(row["profit_tenths"], 4)
+        bot.record_paid_ledger(101, "text", "test/model", "unknown", 17, detail="no usage")
+        with bot.db() as conn:
+            row = conn.execute(
+                "SELECT profit_tenths,detail FROM paid_ledger WHERE user_id=101 ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        self.assertEqual(row["profit_tenths"], 0)
+        self.assertIn("profit_unverified", row["detail"])
+
     def test_referral_flag_and_credit_are_atomic_and_one_time(self):
         with bot.db() as conn:
             conn.execute(
