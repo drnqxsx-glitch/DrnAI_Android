@@ -1645,6 +1645,7 @@ def main_menu(user_id=None, lang="fa"):
         [InlineKeyboardButton("💬 Text Chat" if is_en else "گفت‌وگوی 💬 متنی", callback_data="text")],
         [InlineKeyboardButton("🖼 Image Studio" if is_en else "ساخت 🖼 تصویر", callback_data="image")],
         [InlineKeyboardButton("🧠 Assistants" if is_en else "🧠 دستیارهای آماده", callback_data="assistants")],
+        [InlineKeyboardButton("👑 VIP Subscription" if is_en else "اشتراک 👑 VIP", callback_data="vip:status")],
         [InlineKeyboardButton("👛 Wallet" if is_en else "کیف 👛 پول", callback_data="wallet")],
         [InlineKeyboardButton("📜 Terms & Privacy" if is_en else "قوانین 📜 و حریم خصوصی", callback_data="terms")],
         [InlineKeyboardButton("🛟 Support" if is_en else "پشتیبانی 🛟", callback_data="support")],
@@ -2547,6 +2548,16 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = q.from_user.id
     action = q.data
     lang = get_user_lang(user_id, context)
+    if action == "vip:status":
+        await q.edit_message_text(
+            vip_status_text(user_id, lang),
+            parse_mode="HTML",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton(t(lang, "wallet_go_btn"), callback_data="wallet")],
+                [InlineKeyboardButton(t(lang, "main_menu_btn"), callback_data="home")],
+            ]),
+        )
+        return
     if action == "assistants":
         await q.edit_message_text(
             "دستیار موردنظر را انتخاب کن:" if lang == "fa" else "Choose an assistant:",
@@ -4863,27 +4874,45 @@ def _daily_report_text(days=7, lang="fa"):
     lines.append("Profit is unverified/zero where upstream actual cost was unavailable." if is_en else "در مواردی که هزینه واقعی ارائه‌دهنده موجود نبوده، سود تأییدنشده و صفر ثبت شده است.")
     return "\n".join(lines)
 
-async def vip_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    uid = update.effective_user.id if update.effective_user else 0
-    lang = get_user_lang(uid, context)
-    subscription = vip_subscription_status(uid)
+def vip_status_text(user_id: int, lang="fa"):
+    subscription = vip_subscription_status(user_id)
     if subscription and subscription["active"]:
-        used = vip_daily_tenths(uid)
+        used = vip_daily_tenths(user_id)
         limit = int(subscription["daily_limit_tenths"])
         remaining = max(0, limit - used)
         expiry = str(subscription["expires_at"]).replace("T", " ")[:16]
-        text = (
+        if lang == "en":
+            return (
+                f"👑 VIP subscription active · {html_escape(subscription['plan_name'])}\\n"
+                f"Valid until: {html_escape(expiry)} UTC\\n"
+                f"Daily spending cap: {limit/10:.1f} tokens · used: {used/10:.1f} · remaining: {remaining/10:.1f}\\n"
+                "Each request is still charged separately from your wallet based on actual provider usage."
+            )
+        return (
             f"👑 اشتراک VIP فعال · {html_escape(subscription['plan_name'])}\\n"
             f"اعتبار تا: {html_escape(expiry)} UTC\\n"
             f"سقف مصرف روزانه: {limit/10:.1f} توکن · مصرف‌شده: {used/10:.1f} · باقی‌مانده: {remaining/10:.1f}\\n"
             "هزینه هر درخواست همچنان بر اساس مصرف واقعی از کیف پول کسر می‌شود."
         )
-    else:
-        text = (
-            "اشتراک VIP فعالی برای حساب تو ثبت نشده است. برای فعال‌سازی یا تمدید، با پشتیبانی تماس بگیر.\\n"
-            "اشتراک فقط سقف روزانه مصرف VIP را تعیین می‌کند؛ هزینه مدل‌ها همچنان جداگانه و بر اساس مصرف واقعی است."
-        )
-    await update.effective_message.reply_text(text, parse_mode="HTML")
+    return (
+        "No active VIP subscription is registered. Contact support to activate or renew.\\n"
+        "The subscription only defines the daily VIP spending cap; actual model usage is charged separately."
+        if lang == "en" else
+        "اشتراک VIP فعالی برای حساب تو ثبت نشده است. برای فعال‌سازی یا تمدید، با پشتیبانی تماس بگیر.\\n"
+        "اشتراک فقط سقف روزانه مصرف VIP را تعیین می‌کند؛ هزینه مدل‌ها همچنان جداگانه و بر اساس مصرف واقعی است."
+    )
+
+async def vip_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    uid = update.effective_user.id if update.effective_user else 0
+    lang = get_user_lang(uid, context)
+    await update.effective_message.reply_text(
+        vip_status_text(uid, lang),
+        reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton(t(lang, "main_menu_btn"), callback_data="home")],
+            [InlineKeyboardButton(t(lang, "wallet_go_btn"), callback_data="wallet")],
+        ]),
+        parse_mode="HTML",
+    )
 
 async def vip_grant_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id if update.effective_user else 0
