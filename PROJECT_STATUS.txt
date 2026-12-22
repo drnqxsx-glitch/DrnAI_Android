@@ -1,4 +1,22 @@
-Drn AI Android conversion — milestone 0.1
-Source base: Drn AI 3.7.7 (uploaded bot_v3.7.7.py)
-Deliverables: patched Telegram bot, local FastAPI backend, native Android Studio source, GitHub Actions APK build workflow.
-Not included: compiled APK (no Android SDK/Gradle available in build container), .env, database, API keys, Telegram bot token.
+Drn AI — 4.2.0 development status
+Current Telegram core baseline: 3.7.18
+Development branch: development/4.2.0
+Draft pull request: #1 (not merged; not a production release)
+
+Implemented in the first stabilization tranche:
+- Atomic/idempotent wallet credits, promo redemptions, referrals and payment approval.
+- Refund-safe paid text/image preflight and reservation handling.
+- Android local API session idle expiry, session revocation, pairing throttle, and serialized per-user request/quota checks.
+- Current Telegram bot core synchronized into backend/bot.py.
+- Automated Python 3.11/3.13 CI, backend import checks, and wallet integrity tests.
+- Removed tracked local virtual environment, runtime log and redundant source backup files from the development branch.
+
+Still required before calling this 4.2.0:
+- Full billing/payment/refund/concurrency and database migration audit.
+- Provider/network resilience and callback regression tests.
+- End-to-end Android auth, invoice, API and session tests.
+- Android build, app/API version alignment and release signing.
+- Remaining UX, memory/history, file/vision, web search, admin analytics, subscription and support features.
+- Tested Termux update/rollback installer and final release artifacts.
+
+No compiled production APK, signing key, .env, production database or API credentials are included.
