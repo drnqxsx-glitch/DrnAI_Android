@@ -27,7 +27,7 @@ bot.init_db()
 bot.init_lang_db()
 bot.init_admin_db()
 def init_api_schema():
-        with bot.db() as _conn:
+    with bot.db() as _conn:
         _conn.execute("""CREATE TABLE IF NOT EXISTS support_tickets (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             user_id INTEGER NOT NULL,
@@ -59,7 +59,6 @@ def init_api_schema():
             created_at TEXT NOT NULL
         )""")
         _conn.execute("CREATE INDEX IF NOT EXISTS idx_app_documents_user ON app_documents(user_id, id)")
-
 
 init_api_schema()
 
