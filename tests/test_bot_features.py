@@ -2,6 +2,7 @@ import os
 import sys
 import tempfile
 import unittest
+import sqlite3
 from pathlib import Path
 
 os.environ.setdefault("ADMIN_ID", "999999999")
