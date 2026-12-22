@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -25,6 +26,9 @@ import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.draw.clip
@@ -67,11 +71,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             DrnTheme {
-                DrnApp(
-                    getToken = { prefs.getString("token", null) },
-                    saveToken = { prefs.edit().putString("token", it).apply() },
-                    clearToken = { prefs.edit().remove("token").apply() }
-                )
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    DrnApp(
+                        getToken = { prefs.getString("token", null) },
+                        saveToken = { prefs.edit().putString("token", it).apply() },
+                        clearToken = { prefs.edit().remove("token").apply() }
+                    )
+                }
             }
         }
     }
@@ -110,6 +116,11 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
     var tab by remember { mutableStateOf("chat") }
     val lines = remember { mutableStateListOf<ChatLine>() }
     val scope = rememberCoroutineScope()
+    val chatListState = rememberLazyListState()
+
+    LaunchedEffect(lines.size, busy) {
+        if (lines.isNotEmpty()) chatListState.animateScrollToItem(lines.size - 1)
+    }
 
     suspend fun api(path: String, method: String = "GET", body: JSONObject? = null, auth: Boolean = true): JSONObject =
         withContext(Dispatchers.IO) {
@@ -224,7 +235,8 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                 Spacer(Modifier.height(10.dp))
                 if (tab == "chat") {
                     LazyColumn(
-                        Modifier.weight(1f).fillMaxWidth(),
+                        state = chatListState,
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                         contentPadding = PaddingValues(vertical = 12.dp)
                     ) {
