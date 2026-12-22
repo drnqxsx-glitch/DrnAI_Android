@@ -7,8 +7,10 @@ This branch is based on the published Drn AI 3.7.18 Telegram bot source.
 - Sale pricing is fixed to a 25% gross margin: `sale = provider_cost / 0.75`.
 - Model input/output rates are read only from the synchronized KayaAI model-rate table.
 - The previous hard-coded model-rate fallback is disabled. A missing or invalid live rate blocks paid model access instead of silently estimating a purchase cost.
-- KayaAI credit-to-Toman conversion is accepted only from a successfully verified pricing snapshot. No environment-variable FX fallback is used for billing.
+- KayaAI model rates and credit-to-Toman conversion are accepted only from the same latest successful full-catalog snapshot, no older than 24 hours. A failed, incomplete, mismatched, or stale sync closes paid access; no environment-variable FX fallback is used for billing.
 - Actual request settlement continues to require a per-request KayaAI usage record or a positive inline usage cost. Missing/zero/invalid cost results in releasing the reservation rather than charging an estimate.
+- Provider usage IDs are claimed in the same SQLite transaction as wallet settlement, preventing duplicate charges and preventing a claimed usage ID from being stranded if settlement fails.
+- Paid image generation is blocked when the authoritative FX snapshot is stale or unavailable. Failed Telegram status-message sends release paid reservations.
 - Catalog synchronization retains the previous database snapshot when a refresh fails.
 
 ## Important source limitation
