@@ -11,6 +11,7 @@ sys.path.insert(0, str(ROOT))
 # Keep all test writes isolated from any real bot database.
 _tmp = tempfile.TemporaryDirectory(prefix="drnai-v38-tests-")
 os.environ["DB_PATH"] = str(Path(_tmp.name) / "test.sqlite3")
+os.environ.setdefault("ADMIN_ID", "999999999")
 
 import bot
 
