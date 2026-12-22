@@ -119,6 +119,49 @@ class ApiSecurityTests(unittest.TestCase):
             asyncio.run(api.current_user("Bearer " + token))
         self.assertEqual(ctx.exception.status_code, 401)
 
+    def test_concurrent_invoice_verification_credits_wallet_once(self):
+        now = datetime.now(timezone.utc).isoformat()
+        with bot.db() as conn:
+            conn.execute(
+                "INSERT INTO payment_requests(user_id,tokens,amount_rial,status,reference,created_at) "
+                "VALUES(101,50,50000,'awaiting_payment','',?)",
+                (now,),
+            )
+            invoice_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+
+        async def fake_verify(*args):
+            await asyncio.sleep(0.05)
+            return True, "gateway-ref-1", None
+
+        original = bot.gateway_verify_payment
+        bot.gateway_verify_payment = fake_verify
+        try:
+            results = asyncio.run(asyncio.gather(
+                api.verify_invoice(invoice_id, 101),
+                api.verify_invoice(invoice_id, 101),
+            )) if False else None
+
+            async def run_both():
+                return await asyncio.gather(
+                    api.verify_invoice(invoice_id, 101),
+                    api.verify_invoice(invoice_id, 101),
+                )
+            results = asyncio.run(run_both())
+        finally:
+            bot.gateway_verify_payment = original
+
+        self.assertTrue(all(result["ok"] for result in results))
+        with bot.db() as conn:
+            wallet = conn.execute(
+                "SELECT balance_tenths,purchased_tenths FROM wallets WHERE user_id=101"
+            ).fetchone()
+            credits = conn.execute(
+                "SELECT COUNT(*) FROM wallet_transactions WHERE user_id=101 AND description LIKE ?",
+                (f"%{invoice_id}%",),
+            ).fetchone()[0]
+        self.assertEqual(tuple(wallet), (500, 500))
+        self.assertEqual(credits, 1)
+
 
 if __name__ == "__main__":
     unittest.main()
