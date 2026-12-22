@@ -56,10 +56,11 @@ def init_app_conversations():
                 (cur.lastrowid, uid)
             )
 
-init_app_conversations()
 
 def utcnow():
     return datetime.now(timezone.utc)
+
+init_app_conversations()
 
 def digest(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
