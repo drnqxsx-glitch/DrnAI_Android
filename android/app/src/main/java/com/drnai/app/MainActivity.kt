@@ -121,6 +121,29 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
     var isAdmin by remember { mutableStateOf(false) }
     var adminSummary by remember { mutableStateOf<JSONObject?>(null) }
     val localContext = LocalContext.current
+    var chatInput by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf("برای شروع، در تلگرام دستور /app_pair را ارسال کنید.") }
+    var busy by remember { mutableStateOf(false) }
+    var tab by remember { mutableStateOf("chat") }
+    val lines = remember { mutableStateListOf<ChatLine>() }
+    val scope = rememberCoroutineScope()
+
+    suspend fun api(path: String, method: String = "GET", body: JSONObject? = null, auth: Boolean = true): JSONObject =
+        withContext(Dispatchers.IO) {
+            val builder = Request.Builder().url(BASE_URL + path)
+            if (auth && token != null) builder.addHeader("Authorization", "Bearer $token")
+            if (body != null) {
+                builder.method(method, body.toString().toRequestBody("application/json".toMediaType()))
+            } else if (method != "GET") builder.method(method, ByteArray(0).toRequestBody(null))
+            val response = http.newCall(builder.build()).execute()
+            val text = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                val detail = try { JSONObject(text).optString("detail", text) } catch (_: Exception) { text }
+                throw IOException(detail.ifBlank { "HTTP ${response.code}" })
+            }
+            if (text.isBlank()) JSONObject() else JSONObject(text)
+        }
+
     val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             scope.launch {
@@ -147,29 +170,6 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
             }
         }
     }
-    var chatInput by remember { mutableStateOf("") }
-    var status by remember { mutableStateOf("برای شروع، در تلگرام دستور /app_pair را ارسال کنید.") }
-    var busy by remember { mutableStateOf(false) }
-    var tab by remember { mutableStateOf("chat") }
-    val lines = remember { mutableStateListOf<ChatLine>() }
-    val scope = rememberCoroutineScope()
-
-    suspend fun api(path: String, method: String = "GET", body: JSONObject? = null, auth: Boolean = true): JSONObject =
-        withContext(Dispatchers.IO) {
-            val builder = Request.Builder().url(BASE_URL + path)
-            if (auth && token != null) builder.addHeader("Authorization", "Bearer $token")
-            if (body != null) {
-                builder.method(method, body.toString().toRequestBody("application/json".toMediaType()))
-            } else if (method != "GET") builder.method(method, ByteArray(0).toRequestBody(null))
-            val response = http.newCall(builder.build()).execute()
-            val text = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                val detail = try { JSONObject(text).optString("detail", text) } catch (_: Exception) { text }
-                throw IOException(detail.ifBlank { "HTTP ${response.code}" })
-            }
-            if (text.isBlank()) JSONObject() else JSONObject(text)
-        }
-
     suspend fun refresh() {
         val me = api("/v1/me")
         userId = me.optString("user_id")
