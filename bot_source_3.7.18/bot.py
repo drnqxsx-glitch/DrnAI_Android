@@ -3964,7 +3964,8 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         context.user_data["_free_kind"] = "text"
     histories = context.user_data.setdefault("history", {})
-    history = histories.setdefault(provider, [])
+    history_provider = provider
+    history = histories.setdefault(history_provider, [])
     if not history:
         history.extend(load_chat_history(user_id, provider))
     history.append({"role": "user", "content": prompt})
@@ -4011,7 +4012,7 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
         answer, usage, model, response_headers, provider = await chat_with_failover(provider, messages_to_send, active_model, user_id, paid_max_tokens, not paid_text_reserved)
         history.append({"role": "assistant", "content": answer})
         trim_history(history)
-        save_chat_history(user_id, provider, history)
+        save_chat_history(user_id, history_provider, history)
         if paid_text_reserved:
             actual_tenths, bill_src, bill_note = await resolve_kaya_charge(
                 user_id, active_model, usage, req_started, usage.get("_response_id"))
@@ -4145,6 +4146,8 @@ async def jobs_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def reset(update: Update, context: ContextTypes.DEFAULT_TYPE):
     lang = get_user_lang(update.effective_user.id, context) if update.effective_user else "fa"
     context.user_data["history"] = {}
+    with db() as c:
+        c.execute("DELETE FROM telegram_chat_history WHERE user_id=?", (update.effective_user.id,))
     await update.message.reply_text(t(lang, "reset_done"))
 
 
