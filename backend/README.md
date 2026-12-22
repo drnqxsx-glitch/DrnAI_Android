@@ -29,4 +29,18 @@ The backend and Telegram bot must use the same database file and compatible sche
 
 ## Current API scope
 
-The Android backend currently supports pairing/session, account and wallet reads, invoice/payment endpoints, free-tier text chat, chat history and support contact. VIP billing remains intentionally restricted until Telegram and API processes share a single cross-process billing/settlement lock. Image generation, promo/referral, and admin functions are not implied to be available through the app API.
+The Android backend supports pairing/session revocation and expiry, account and wallet reads, server-verified payment invoices, free-tier text chat, persisted chat history, live free text-model catalog and selection, free AI Horde image generation, and persistent support tickets. Support tickets can be listed by their owner and triaged through admin-only API routes. Paid text/image generation remains intentionally restricted in the app until Telegram and API processes share a single cross-process wallet reservation/settlement lock. Promo/referral and VIP subscription management remain Telegram/admin workflows.
+
+## Current API routes
+
+- `GET /health`
+- `POST /v1/auth/pair`, `DELETE /v1/auth/session`
+- `GET /v1/me`, `GET /v1/wallet`
+- `POST /v1/wallet/invoice/{tokens}`, `POST /v1/wallet/invoice/{invoice_id}/verify`
+- `GET /v1/models`, `GET /v1/models?provider=inferway|apillmfree|kitani`, `POST /v1/models`
+- `POST /v1/chat`, `GET /v1/history`, `DELETE /v1/history`
+- `POST /v1/images` (free AI Horde only)
+- `GET /v1/support`, `POST /v1/support`
+- `GET /v1/admin/support`, `POST /v1/admin/support/reply` (admin only)
+
+The Android app includes chat, free model selection, free image generation, wallet invoice creation/verification, and support ticket submission/tracking. Payment approval is never inferred from returning from the gateway: the server verifies the invoice with the payment provider.
