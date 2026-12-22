@@ -5,7 +5,8 @@ REPO="https://github.com/drnqxsx-glitch/DrnAI_Android/archive/refs/heads/main.ta
 PROJECT_DIR="${DRNAI_HOME:-$HOME/telegram_ai_bot_v250}"
 STAMP="$(date +%Y%m%d_%H%M%S)"
 BACKUP_DIR="$HOME/DrnAI_backups/3.7.18_$STAMP"
-TMP_DIR="$(mktemp -d "$TMPDIR/drnai_3718.XXXXXX" 2>/dev/null || mktemp -d)"
+TMP_BASE="${TMPDIR:-$HOME}"
+TMP_DIR="$(mktemp -d "$TMP_BASE/drnai_3718.XXXXXX" 2>/dev/null || mktemp -d)"
 ARCHIVE="$TMP_DIR/source.tar.gz"
 
 cleanup() { rm -rf "$TMP_DIR"; }
