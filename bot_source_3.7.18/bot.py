@@ -3763,7 +3763,8 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
         encoded = base64.b64encode(raw).decode("ascii")
         mime = "image/jpeg"
         prompt = (message.caption or "").strip() or "این تصویر را با جزئیات توصیف و تحلیل کن."
-        history = load_chat_history(uid, provider)
+        conversation_id = context.user_data.setdefault("active_conversations", {}).get(provider, "default")
+        history = load_chat_history(uid, provider, conversation_id)
         user_text = f"[تصویر پیوست شد] {prompt}"
         vision_message = {
             "role": "user",
@@ -3776,7 +3777,7 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
         answer, usage, used_model, headers = await chat_completion(provider, messages, model=model, user_id=uid)
         history.extend([{"role": "user", "content": user_text}, {"role": "assistant", "content": answer}])
         trim_history(history)
-        save_chat_history(uid, provider, history)
+        save_chat_history(uid, provider, history, conversation_id)
         record_usage(uid, provider, used_model, "vision", usage, "ok", detail="Telegram image analysis")
         free_usage_add(uid, "text")
         context.application.bot_data.setdefault("free_last_done", {})[("text", uid)] = time.time()
