@@ -3450,11 +3450,13 @@ def attach_referral(referred_user_id: int, referrer_user_id: int):
         )
 
 def grant_referral_on_first_approval(referred_user_id: int):
+    """Credit a referral reward atomically with its one-time rewarded flag."""
     if REFERRAL_BONUS_TOKENS <= 0:
         return None
+    now = datetime.now(timezone.utc).isoformat()
     with db() as c:
         row = c.execute(
-            "SELECT referrer_user_id, rewarded FROM referrals WHERE referred_user_id=?",
+            "SELECT referrer_user_id,rewarded FROM referrals WHERE referred_user_id=?",
             (referred_user_id,),
         ).fetchone()
         if not row or int(row["rewarded"]) == 1:
@@ -3466,7 +3468,16 @@ def grant_referral_on_first_approval(referred_user_id: int):
         )
         if cur.rowcount != 1:
             return None
-    wallet_add_tokens(referrer_id, REFERRAL_BONUS_TOKENS, f"پاداش معرفی کاربر {referred_user_id}")
+        tenths = int(REFERRAL_BONUS_TOKENS) * 10
+        c.execute("INSERT OR IGNORE INTO wallets(user_id) VALUES(?)", (referrer_id,))
+        c.execute(
+            "UPDATE wallets SET balance_tenths=balance_tenths+?,purchased_tenths=purchased_tenths+? WHERE user_id=?",
+            (tenths, tenths, referrer_id),
+        )
+        c.execute(
+            "INSERT INTO wallet_transactions(user_id,delta_tenths,kind,description,created_at) VALUES(?,?,?,?,?)",
+            (referrer_id, tenths, "purchase", f"پاداش معرفی کاربر {referred_user_id}", now),
+        )
     return referrer_id
 
 def wallet_history_lines(user_id, limit=5, lang="fa"):
