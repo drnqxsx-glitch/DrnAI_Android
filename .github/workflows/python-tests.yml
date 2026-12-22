@@ -1,4 +1,4 @@
-name: Python tests
+name: Python tests and source package
 
 on:
   push:
@@ -29,3 +29,24 @@ jobs:
       - name: Run wallet tests
         working-directory: bot_source_3.7.18
         run: python -m unittest discover -s tests -v
+
+  package:
+    needs: tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build sanitized source ZIP
+        run: |
+          cd bot_source_3.7.18
+          zip -r "$GITHUB_WORKSPACE/DrnAI_3.8.0_Candidate.zip" . \
+            -x ".env" "*/.env" "*.sqlite" "*.sqlite3" "*.sqlite3-wal" "*.sqlite3-shm" \
+               "*.pyc" "*/__pycache__/*" "*/.venv/*" "*/.git/*" "DrnAI_backups/*"
+          cd "$GITHUB_WORKSPACE"
+          sha256sum DrnAI_3.8.0_Candidate.zip > DrnAI_3.8.0_Candidate.zip.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DrnAI-3.8.0-Candidate
+          path: |
+            DrnAI_3.8.0_Candidate.zip
+            DrnAI_3.8.0_Candidate.zip.sha256
+          retention-days: 30
