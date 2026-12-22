@@ -64,6 +64,16 @@ class WalletSettlementTests(unittest.TestCase):
             )
         self.assertIsNone(bot.kaya_credit_toman_rate())
 
+    def test_fresh_fx_rate_is_accepted(self):
+        fresh = datetime.now(timezone.utc).isoformat()
+        with bot.db() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO kaya_credit_fx(id,toman_per_credit,synced_at,status,source) "
+                "VALUES(1,500,?,'ok','test')",
+                (fresh,),
+            )
+        self.assertEqual(bot.kaya_credit_toman_rate(), 500.0)
+
     def test_free_quota_reservations_are_atomic_and_releasable(self):
         limit = bot.FREE_TEXT_DAILY_LIMIT
         reservations = [
