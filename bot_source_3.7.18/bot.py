@@ -508,6 +508,10 @@ def init_db():
             role TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL
         )""")
         c.execute("CREATE INDEX IF NOT EXISTS idx_app_chat_user_id ON app_chat_messages(user_id, id)")
+        c.execute("""CREATE TABLE IF NOT EXISTS user_feedback (
+            user_id INTEGER NOT NULL, day TEXT NOT NULL, rating INTEGER NOT NULL,
+            created_at TEXT NOT NULL, PRIMARY KEY(user_id, day)
+        )""")
         c.execute("""CREATE TABLE IF NOT EXISTS vip_daily_usage (
             user_id INTEGER NOT NULL,
             day TEXT NOT NULL,
@@ -1590,6 +1594,7 @@ def main_menu(user_id=None, lang="fa"):
         [InlineKeyboardButton("👛 Wallet" if is_en else "کیف 👛 پول", callback_data="wallet")],
         [InlineKeyboardButton("📜 Terms & Privacy" if is_en else "قوانین 📜 و حریم خصوصی", callback_data="terms")],
         [InlineKeyboardButton("🛟 Support" if is_en else "پشتیبانی 🛟", callback_data="support")],
+        [InlineKeyboardButton("⭐ Feedback" if is_en else "⭐ ثبت بازخورد", callback_data="survey")],
         [InlineKeyboardButton("🌐 🇮🇷/🇬🇧 Language" if is_en else "🌐 🇮🇷/🇬🇧 تغییر زبان", callback_data="lang_menu")],
     ]
     if user_id == ADMIN_ID:
@@ -2261,6 +2266,26 @@ async def kaya_image_generate(prompt: str, model: str):
     raise RuntimeError("پاسخ KayaAI دریافت شد اما آدرس یا داده تصویر در قالب شناخته‌شده نبود: " + json.dumps(data, ensure_ascii=False)[:900])
 
 
+async def survey_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    lang = get_user_lang(update.effective_user.id, context)
+    await update.effective_message.reply_text(
+        "به Drn AI چه امتیازی می‌دهی؟" if lang == "fa" else "How would you rate Drn AI?",
+        reply_markup=InlineKeyboardMarkup([[
+            InlineKeyboardButton("⭐ 1", callback_data="survey:rate:1"),
+            InlineKeyboardButton("⭐ 2", callback_data="survey:rate:2"),
+            InlineKeyboardButton("⭐ 3", callback_data="survey:rate:3"),
+            InlineKeyboardButton("⭐ 4", callback_data="survey:rate:4"),
+            InlineKeyboardButton("⭐ 5", callback_data="survey:rate:5"),
+        ]]),
+    )
+
+async def broadcast_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ADMIN_ID:
+        await update.effective_message.reply_text(t(get_user_lang(update.effective_user.id, context), "admin_denied"))
+        return
+    context.user_data["awaiting_broadcast_message"] = True
+    await update.effective_message.reply_text("متن کمپین را ارسال کن. قبل از ارسال همگانی، پیش‌نمایش و تأیید نهایی نمایش داده می‌شود.")
+
 async def app_pair_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Issue a one-time 8-digit pairing code for the local Android app."""
     uid = int(update.effective_user.id)
@@ -2356,6 +2381,57 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = q.from_user.id
     action = q.data
     lang = get_user_lang(user_id, context)
+    if action.startswith("survey:rate:"):
+        try:
+            rating = int(action.rsplit(":", 1)[1])
+            if rating < 1 or rating > 5:
+                raise ValueError
+            with db() as c:
+                c.execute(
+                    "INSERT INTO user_feedback(user_id,day,rating,created_at) VALUES(?,?,?,?) "
+                    "ON CONFLICT(user_id,day) DO UPDATE SET rating=excluded.rating,created_at=excluded.created_at",
+                    (user_id, tehran_day(), rating, datetime.now(timezone.utc).isoformat()),
+                )
+            await q.answer("ممنون از بازخوردت 🌟")
+            await q.edit_message_text("بازخوردت ثبت شد. ممنون که به بهترشدن Drn AI کمک می‌کنی.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(t(lang, "main_menu_btn"), callback_data="home")]]))
+        except Exception:
+            await q.answer("امتیاز معتبر نیست.", show_alert=True)
+        return
+    if action == "survey":
+        await q.edit_message_text(
+            "به Drn AI چه امتیازی می‌دهی؟" if lang == "fa" else "How would you rate Drn AI?",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("⭐ 1", callback_data="survey:rate:1"), InlineKeyboardButton("⭐ 2", callback_data="survey:rate:2"), InlineKeyboardButton("⭐ 3", callback_data="survey:rate:3"), InlineKeyboardButton("⭐ 4", callback_data="survey:rate:4"), InlineKeyboardButton("⭐ 5", callback_data="survey:rate:5")],
+                [InlineKeyboardButton(t(lang, "main_menu_btn"), callback_data="home")],
+            ]),
+        )
+        return
+    if action.startswith("broadcast:"):
+        if user_id != ADMIN_ID:
+            await q.answer(t(lang, "admin_denied"), show_alert=True)
+            return
+        if action == "broadcast:cancel":
+            context.user_data.pop("broadcast_draft", None)
+            await q.edit_message_text("ارسال همگانی لغو شد.")
+            return
+        if action == "broadcast:confirm":
+            draft = context.user_data.pop("broadcast_draft", "")
+            if not draft:
+                await q.answer("متن کمپین پیدا نشد.", show_alert=True)
+                return
+            with db() as c:
+                ids = [int(row[0]) for row in c.execute("SELECT user_id FROM bot_users").fetchall()]
+            sent = failed = 0
+            await q.edit_message_text(f"ارسال کمپین شروع شد؛ {len(ids)} کاربر در صف.")
+            for target_id in ids:
+                try:
+                    await context.bot.send_message(chat_id=target_id, text=draft)
+                    sent += 1
+                except Exception:
+                    failed += 1
+                await asyncio.sleep(0.04)
+            await context.bot.send_message(chat_id=ADMIN_ID, text=f"گزارش کمپین: ارسال موفق {sent} · ناموفق {failed} · کل {len(ids)}")
+            return
     if action in ("text:tier:paid", "provider:kaya", "text:category:paid") or action.startswith("kaya_model:") or action.startswith("kaya_model_en:"):
         unlocked, bal_t, min_t = _paid_text_unlock_status(user_id)
         if not unlocked:
@@ -3446,6 +3522,23 @@ class DiscreetBot(ExtBot):
 
 async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.message or not update.message.text:
+        return
+    if context.user_data.get("awaiting_broadcast_message"):
+        context.user_data["awaiting_broadcast_message"] = False
+        if update.effective_user.id != ADMIN_ID:
+            return
+        draft = update.message.text.strip()
+        if not draft:
+            await update.message.reply_text("متن کمپین خالی است.")
+            return
+        context.user_data["broadcast_draft"] = draft[:4000]
+        await update.message.reply_text(
+            f"پیش‌نمایش کمپین برای {len(draft)} نویسه:\\n\\n{html_escape(draft[:3500])}\\n\\nارسال برای تمام کاربران ثبت‌شده؟",
+            parse_mode="HTML",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("✅ تأیید و ارسال", callback_data="broadcast:confirm"), InlineKeyboardButton("لغو", callback_data="broadcast:cancel")]
+            ]),
+        )
         return
     if context.user_data.get("awaiting_promo_code"):
         context.user_data["awaiting_promo_code"] = False
@@ -4720,6 +4813,8 @@ def main():
     app.add_handler(CommandHandler("help_admin", help_admin_command))
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("app_pair", app_pair_command))
+    app.add_handler(CommandHandler("survey", survey_command))
+    app.add_handler(CommandHandler("broadcast", broadcast_command))
     app.add_handler(CommandHandler("reset", reset))
     app.add_handler(CommandHandler("jobs", jobs_command))
     app.add_handler(CommandHandler("terms", terms_command))
