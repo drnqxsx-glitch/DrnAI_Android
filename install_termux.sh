@@ -48,6 +48,11 @@ PY
 fi
 
 mkdir -p "$API_DIR"
+for name in api_server.py requirements.txt start_api.sh; do
+  if [ -f "$API_DIR/$name" ]; then
+    cp -a "$API_DIR/$name" "$API_DIR/$name.before_4_2_0_$STAMP"
+  fi
+done
 cp "$SOURCE_DIR/backend/api_server.py" "$API_DIR/api_server.py"
 cp "$SOURCE_DIR/backend/requirements.txt" "$API_DIR/requirements.txt"
 cp "$SOURCE_DIR/backend/start_api.sh" "$API_DIR/start_api.sh"
