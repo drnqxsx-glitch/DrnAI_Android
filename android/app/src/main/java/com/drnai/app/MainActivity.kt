@@ -486,7 +486,7 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                                 scope.launch { busy = true; try { refresh(); status = "کیف پول به‌روزرسانی شد." } catch(e: Exception) { status = e.message ?: "خطا" }; busy = false }
                             }, modifier = Modifier.fillMaxWidth()) { Text("به‌روزرسانی موجودی") }
                             OutlinedButton(onClick = {
-                                scope.launch { try { api("/v1/auth/session", "DELETE") } catch (_: Exception) { }; clearToken(); token = null; userId = ""; balance = "—"; lines.clear(); status = "اتصال این دستگاه قطع شد." }
+                                scope.launch { try { api("/v1/auth/session", "DELETE") } catch (_: Exception) { }; clearToken(); token = null; userId = ""; balance = "—"; lines.clear(); isAdmin = false; tab = "chat"; adminSummary = null; status = "اتصال این دستگاه قطع شد." }
                             }, modifier = Modifier.fillMaxWidth()) { Text("قطع اتصال حساب") }
                         }
                     }
