@@ -109,10 +109,11 @@ class PricingPolicyTests(unittest.TestCase):
             with patch.object(bot, "kaya_site_credits", new=AsyncMock(return_value=("site-2", 2.0))), \
                  patch.object(bot, "kaya_actual_cost_toman", return_value=100.0), \
                  patch.object(bot, "kaya_claim_site_id", return_value=True):
-                amount, source, detail = await bot.resolve_kaya_charge(7, "vendor/model", {}, bot.datetime.now(bot.timezone.utc))
+                amount, source, detail, provider_ref = await bot.resolve_kaya_charge(7, "vendor/model", {}, bot.datetime.now(bot.timezone.utc))
                 self.assertGreater(amount, 0)
                 self.assertEqual(source, "site")
                 self.assertIn("site-2", detail)
+                self.assertEqual(provider_ref, ("site-2", 2.0, "vendor/model"))
         import asyncio
         asyncio.run(run())
 
