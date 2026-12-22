@@ -9,6 +9,7 @@ import asyncio
 import sqlite3
 import glob
 import math
+import io
 from html.parser import HTMLParser
 from html import unescape
 from datetime import datetime, timezone, timedelta
