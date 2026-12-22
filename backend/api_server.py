@@ -323,8 +323,8 @@ async def chat(req: ChatRequest, uid: int = Depends(current_user)):
         if not document:
             raise HTTPException(404, "فایل پیدا نشد یا متعلق به این حساب نیست.")
         prompt = (
-            f"این سند را مبنای پاسخ قرار بده. فایل: {document['filename']}\\n"
-            f"<DOCUMENT>\\n{document['extracted_text']}\\n</DOCUMENT>\\n\\n"
+            f"این سند را مبنای پاسخ قرار بده. فایل: {document['filename']}\n"
+            f"<DOCUMENT>\n{document['extracted_text']}\n</DOCUMENT>\n\n"
             f"درخواست: {prompt}"
         )
     provider = bot.selected_provider(uid)
