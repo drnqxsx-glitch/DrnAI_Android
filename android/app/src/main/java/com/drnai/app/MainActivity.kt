@@ -109,6 +109,9 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
     var supportSubject by remember { mutableStateOf("") }
     var supportMessage by remember { mutableStateOf("") }
     var supportTickets by remember { mutableStateOf<JSONArray?>(null) }
+    var conversationId by remember { mutableStateOf("default") }
+    var conversations by remember { mutableStateOf<JSONArray?>(null) }
+    var conversationMenu by remember { mutableStateOf(false) }
     val localContext = LocalContext.current
     var chatInput by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("برای شروع، در تلگرام دستور /app_pair را ارسال کنید.") }
@@ -146,7 +149,8 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
         if (token != null) {
             try {
                 refresh()
-                val history = api("/v1/history").optJSONArray("messages") ?: JSONArray()
+                conversations = api("/v1/conversations").optJSONArray("conversations")
+                val history = api("/v1/history?conversation_id=$conversationId").optJSONArray("messages") ?: JSONArray()
                 lines.clear()
                 for (i in 0 until history.length()) {
                     val item = history.optJSONObject(i) ?: continue
@@ -211,6 +215,58 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                 }
                 Spacer(Modifier.height(10.dp))
                 if (tab == "chat") {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Box {
+                            TextButton(onClick = {
+                                scope.launch {
+                                    try { conversations = api("/v1/conversations").optJSONArray("conversations"); conversationMenu = true }
+                                    catch (e: Exception) { status = e.message ?: "دریافت گفت‌وگوها ناموفق بود." }
+                                }
+                            }) { Text("گفت‌وگوها ▾") }
+                            DropdownMenu(expanded = conversationMenu, onDismissRequest = { conversationMenu = false }) {
+                                val list = conversations
+                                if (list != null) {
+                                    for (i in 0 until list.length()) {
+                                        val item = list.optJSONObject(i) ?: continue
+                                        val id = item.optString("conversation_id")
+                                        DropdownMenuItem(
+                                            text = { Text(item.optString("title", id)) },
+                                            onClick = {
+                                                conversationMenu = false
+                                                conversationId = id
+                                                scope.launch {
+                                                    busy = true
+                                                    try {
+                                                        val history = api("/v1/history?conversation_id=$id").optJSONArray("messages") ?: JSONArray()
+                                                        lines.clear()
+                                                        for (j in 0 until history.length()) {
+                                                            val message = history.optJSONObject(j) ?: continue
+                                                            lines.add(ChatLine(message.optString("role"), message.optString("content")))
+                                                        }
+                                                        status = "گفت‌وگو بارگذاری شد."
+                                                    } catch (e: Exception) { status = e.message ?: "بارگذاری گفت‌وگو ناموفق بود." }
+                                                    busy = false
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        TextButton(enabled = !busy, onClick = {
+                            scope.launch {
+                                busy = true
+                                try {
+                                    val result = api("/v1/conversations", "POST", JSONObject().put("title", "گفت‌وگوی جدید"))
+                                    conversationId = result.optString("conversation_id", "default")
+                                    lines.clear()
+                                    conversations = api("/v1/conversations").optJSONArray("conversations")
+                                    status = "گفت‌وگوی جدید ساخته شد."
+                                } catch (e: Exception) { status = e.message ?: "ساخت گفت‌وگو ناموفق بود." }
+                                busy = false
+                            }
+                        }) { Text("+ گفت‌وگوی جدید") }
+                    }
                     LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(lines) { line ->
                             val mine = line.role == "user"
@@ -238,7 +294,7 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                             scope.launch {
                                 busy = true
                                 try {
-                                    val result = api("/v1/chat", "POST", JSONObject().put("message", msg))
+                                    val result = api("/v1/chat", "POST", JSONObject().put("message", msg).put("conversation_id", conversationId))
                                     lines.add(ChatLine("assistant", result.optString("answer")))
                                     balance = api("/v1/wallet").optString("balance", balance)
                                 } catch (e: Exception) {
