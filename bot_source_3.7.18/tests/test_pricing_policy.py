@@ -1,6 +1,7 @@
 import os
 import sys
 import unittest
+import tempfile
 from pathlib import Path
 from unittest.mock import patch, AsyncMock
 
@@ -125,6 +126,36 @@ class PricingPolicyTests(unittest.TestCase):
             self.assertFalse(unlocked)
             self.assertEqual(balance, 5000)
             self.assertGreater(minimum, balance)
+
+
+    def test_provider_usage_claim_and_wallet_settlement_are_atomic(self):
+        old_path = bot.DB_PATH
+        with tempfile.TemporaryDirectory() as tmp:
+            bot.DB_PATH = str(Path(tmp) / "wallet-test.sqlite3")
+            try:
+                bot.init_db()
+                bot.wallet_add_tokens(991122, 100, "test top-up")
+                self.assertTrue(bot.wallet_reserve(991122, 100, "text", "test reserve"))
+                bot.wallet_settle(991122, 100, 50, "text", "first settlement",
+                                  provider_usage=("usage-atomic-1", 1.25, "vendor/model"))
+                with bot.db() as c:
+                    first_balance = c.execute(
+                        "SELECT balance_tenths FROM wallets WHERE user_id=?", (991122,)
+                    ).fetchone()[0]
+                    self.assertEqual(c.execute(
+                        "SELECT COUNT(*) FROM kaya_billed_ids WHERE site_id='usage-atomic-1'"
+                    ).fetchone()[0], 1)
+                self.assertEqual(first_balance, 950)
+                with self.assertRaises(RuntimeError):
+                    bot.wallet_settle(991122, 0, 50, "text", "duplicate settlement",
+                                      provider_usage=("usage-atomic-1", 1.25, "vendor/model"))
+                with bot.db() as c:
+                    after_duplicate = c.execute(
+                        "SELECT balance_tenths FROM wallets WHERE user_id=?", (991122,)
+                    ).fetchone()[0]
+                self.assertEqual(after_duplicate, first_balance)
+            finally:
+                bot.DB_PATH = old_path
 
 if __name__ == "__main__":
     unittest.main()
