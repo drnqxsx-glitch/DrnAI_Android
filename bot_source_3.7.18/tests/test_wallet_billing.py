@@ -105,6 +105,15 @@ class WalletSettlementTests(unittest.TestCase):
             )
         self.assertEqual(bot.kaya_model_rates("test/model"), (100.0, 200.0))
 
+    def test_provider_usage_id_can_only_be_claimed_once(self):
+        self.assertTrue(bot.kaya_claim_site_id("site-unique-101", 101, 0.25, "test/model"))
+        self.assertFalse(bot.kaya_claim_site_id("site-unique-101", 101, 0.25, "test/model"))
+        with bot.db() as conn:
+            count = conn.execute(
+                "SELECT COUNT(*) FROM kaya_billed_ids WHERE site_id='site-unique-101'"
+            ).fetchone()[0]
+        self.assertEqual(count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()
