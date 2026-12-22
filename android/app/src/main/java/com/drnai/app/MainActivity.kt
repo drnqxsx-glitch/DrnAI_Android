@@ -318,7 +318,13 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                             documentPicker.launch(arrayOf("application/pdf", "text/plain", "text/markdown", "text/csv", "application/json"))
                         }) { Text(if (documentName.isBlank()) "پیوست فایل" else "فایل: $documentName") }
                         if (documentId.isNotBlank()) {
-                            TextButton(onClick = { documentId = ""; documentName = "" }) { Text("حذف") }
+                            TextButton(onClick = {
+                            val id = documentId
+                            scope.launch {
+                                try { api("/v1/documents/$id", "DELETE") } catch (_: Exception) { }
+                                documentId = ""; documentName = ""
+                            }
+                        }) { Text("حذف") }
                         }
                     }
                     LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
