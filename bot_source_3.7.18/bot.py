@@ -105,14 +105,6 @@ HORDE_TIMEOUT_SECONDS = int(os.getenv("HORDE_TIMEOUT_SECONDS", "600"))
 HORDE_ALLOW_NSFW = os.getenv("HORDE_ALLOW_NSFW", "0").strip().lower() in ("1", "true", "yes")
 TOKEN_PRICE_RIAL = max(1, int(os.getenv("TOKEN_PRICE_RIAL", "1000")))
 
-# KayaAI rates supplied by the bot owner (Toman per 1M API tokens).
-# Sale price targets a 25% gross margin: provider_cost / 0.75.
-KAYA_RATES_TOMAN_PER_M = {
-    "deepseek/deepseek-v4.1-flash-1017": (46621.344, 139864.032),
-    "openai/gpt-6.3-astra": (3805824.0, 19029120.0),
-    "google/gemini-nano-banana-3": (710777.0, 3553884.0),
-    "google/gemini-3.1-flash-lite-image": (59231.0, 355388.0),
-}
 WALLET_TOMAN_PER_TOKEN = TOKEN_PRICE_RIAL / 10.0
 PAID_TEXT_MAX_OUTPUT_TOKENS = max(128, min(4096, int(os.getenv("PAID_TEXT_MAX_OUTPUT_TOKENS", "2048"))))
 PAID_WEB_SEARCH_ENABLED = os.getenv("PAID_WEB_SEARCH_ENABLED", "1").strip() != "0"
@@ -126,7 +118,6 @@ PAID_WEB_SEARCH_QUERY_MODEL = os.getenv("PAID_WEB_SEARCH_QUERY_MODEL", "deepseek
 # PROFIT_MODE=markup : profit is PROFIT_PERCENT on top of COST     (price = cost * 1.25 for 25%).
 PROFIT_PERCENT = 25.0
 PROFIT_MODE = "margin"
-KAYA_TOMAN_PER_CREDIT = float(os.getenv("KAYA_TOMAN_PER_CREDIT", "472.46"))
 
 def kaya_credit_toman_rate():
     """Return only the latest verified KayaAI credit conversion; never use an estimated fallback."""
@@ -2096,9 +2087,12 @@ def kaya_actual_cost_toman(credits):
 async def resolve_kaya_charge(user_id, model, usage, started_at, response_id=None):
     """Final text billing uses authoritative per-request KayaAI credits only."""
     site = await kaya_site_credits(model, started_at, response_id, request_type="chat")
-    if site and kaya_claim_site_id(site[0], user_id, site[1], model):
+    if site:
+        # Convert first; never mark a provider usage row as billed until its
+        # authoritative cost can actually be settled. Otherwise a temporary
+        # missing FX snapshot would permanently consume the usage ID.
         cost = kaya_actual_cost_toman(site[1])
-        if cost is not None:
+        if cost is not None and kaya_claim_site_id(site[0], user_id, site[1], model):
             return toman_to_wallet_tenths(apply_profit(cost)), "site", f"site_credits={site[1]} id={site[0]} actual_cost_toman={cost:.6f}"
     inline_cost = None
     if isinstance(usage, dict):
