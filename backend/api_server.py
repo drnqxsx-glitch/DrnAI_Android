@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 import bot
 
-app = FastAPI(title="Drn AI Local API", version="0.2.0")
+app = FastAPI(title="Drn AI Local API", version="0.3.0")
 SESSION_IDLE_DAYS = max(1, min(365, int(os.getenv("APP_SESSION_IDLE_DAYS", "30"))))
 _PAIR_ATTEMPTS = {}
 # Native Android client calls loopback only. No wildcard network exposure is needed.
@@ -97,7 +97,7 @@ async def current_user(authorization: Optional[str] = Header(default=None)) -> i
 
 @app.get("/health")
 async def health():
-    return {"ok": True, "service": "Drn AI Local API", "version": "0.2.0", "bot_version": bot.BOT_VERSION}
+    return {"ok": True, "service": "Drn AI Local API", "version": "0.3.0", "bot_version": bot.BOT_VERSION}
 
 @app.post("/v1/auth/pair")
 async def pair(req: PairRequest, request: Request):
@@ -162,7 +162,7 @@ async def me(uid: int = Depends(current_user)):
         "language": lang,
         "wallet_tokens": round(w["balance_tenths"] / 10, 1),
         "bot_version": bot.BOT_VERSION,
-        "app_api_version": "0.2.0",
+        "app_api_version": "0.3.0",
     }
 
 @app.get("/v1/wallet")
