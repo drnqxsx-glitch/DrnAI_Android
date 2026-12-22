@@ -25,6 +25,18 @@ app.add_middleware(
 bot.init_db()
 bot.init_lang_db()
 bot.init_admin_db()
+with bot.db() as _conn:
+    _conn.execute("""CREATE TABLE IF NOT EXISTS support_tickets (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        subject TEXT NOT NULL,
+        message TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'open',
+        admin_reply TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )""")
+    _conn.execute("CREATE INDEX IF NOT EXISTS idx_support_tickets_user ON support_tickets(user_id, id)")
 
 def utcnow():
     return datetime.now(timezone.utc)
@@ -44,6 +56,10 @@ class ModelSelectionRequest(BaseModel):
 
 class ImageRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=4000)
+
+class SupportTicketRequest(BaseModel):
+    subject: str = Field(min_length=3, max_length=120)
+    message: str = Field(min_length=5, max_length=4000)
 
 async def current_user(authorization: Optional[str] = Header(default=None)) -> int:
     if not authorization or not authorization.startswith("Bearer "):
@@ -376,13 +392,29 @@ async def clear_history(uid: int = Depends(current_user)):
 
 @app.get("/v1/support")
 async def support(uid: int = Depends(current_user)):
-    lang = bot.get_user_lang(uid)
-    return {
-        "title": "Support" if lang == "en" else "پشتیبانی",
-        "telegram": "https://t.me/Drnqx",
-        "message": (
-            "For bug reports, contact @Drnqx and include the screen, steps, and error."
-            if lang == "en" else
-            "برای گزارش مشکل، از طریق @Drnqx پیام بده و نام بخش، مراحل رخداد و تصویر خطا را ارسال کن."
+    with bot.db() as c:
+        rows = c.execute(
+            "SELECT id,subject,message,status,admin_reply,created_at,updated_at FROM support_tickets WHERE user_id=? ORDER BY id DESC LIMIT 20",
+            (uid,),
+        ).fetchall()
+    return {"tickets": [dict(row) for row in rows], "contact": "https://t.me/Drnqx"}
+
+@app.post("/v1/support")
+async def create_support_ticket(req: SupportTicketRequest, uid: int = Depends(current_user)):
+    now = utcnow().isoformat()
+    subject, message = req.subject.strip(), req.message.strip()
+    if len(subject) < 3 or len(message) < 5:
+        raise HTTPException(400, "عنوان یا متن درخواست پشتیبانی کوتاه است.")
+    with bot.db() as c:
+        recent = c.execute(
+            "SELECT COUNT(*) AS n FROM support_tickets WHERE user_id=? AND created_at>=?",
+            (uid, (utcnow() - timedelta(hours=1)).isoformat()),
+        ).fetchone()["n"]
+        if int(recent) >= 5:
+            raise HTTPException(429, "در هر ساعت حداکثر پنج درخواست پشتیبانی می‌توانی ثبت کنی.")
+        cur = c.execute(
+            "INSERT INTO support_tickets(user_id,subject,message,created_at,updated_at) VALUES(?,?,?,?,?)",
+            (uid, subject, message, now, now),
         )
-    }
+        ticket_id = int(cur.lastrowid)
+    return {"ok": True, "ticket_id": ticket_id, "status": "open"}
