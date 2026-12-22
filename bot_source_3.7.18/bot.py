@@ -86,7 +86,7 @@ def _install_fa_emoji_outbound_fix():
 load_dotenv()
 
 import logging
-BOT_VERSION = "3.7.18"
+BOT_VERSION = "3.8.0"
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
@@ -124,12 +124,12 @@ PAID_WEB_SEARCH_QUERY_MODEL = os.getenv("PAID_WEB_SEARCH_QUERY_MODEL", "deepseek
 # --- Profit rule -----------------------------------------------------------
 # PROFIT_MODE=margin : profit is PROFIT_PERCENT of the SALE price (price = cost / 0.75 for 25%).
 # PROFIT_MODE=markup : profit is PROFIT_PERCENT on top of COST     (price = cost * 1.25 for 25%).
-PROFIT_PERCENT = float(os.getenv("PROFIT_PERCENT", "25"))
-PROFIT_MODE = os.getenv("PROFIT_MODE", "margin").strip().lower()
+PROFIT_PERCENT = 25.0
+PROFIT_MODE = "margin"
 KAYA_TOMAN_PER_CREDIT = float(os.getenv("KAYA_TOMAN_PER_CREDIT", "472.46"))
 
 def kaya_credit_toman_rate():
-    """Return latest verified KayaAI credit conversion from DB; env value is bootstrap only."""
+    """Return only the latest verified KayaAI credit conversion; never use an estimated fallback."""
     try:
         with db() as c:
             row = c.execute("SELECT toman_per_credit FROM kaya_credit_fx WHERE id=1 AND status='ok'").fetchone()
@@ -137,33 +137,36 @@ def kaya_credit_toman_rate():
             return float(row[0])
     except Exception:
         pass
-    return KAYA_TOMAN_PER_CREDIT
+    return None
 
 def apply_profit(provider_toman: float) -> float:
-    p = max(0.0, min(90.0, PROFIT_PERCENT)) / 100.0
-    if PROFIT_MODE == "markup":
-        return provider_toman * (1.0 + p)
-    return provider_toman / (1.0 - p)
+    """Apply the fixed 25% gross margin: sale = cost / (1 - 0.25)."""
+    cost = float(provider_toman)
+    if not math.isfinite(cost) or cost < 0:
+        raise ValueError("Provider cost must be a finite non-negative amount.")
+    return cost / 0.75
 
 def toman_to_wallet_tenths(sale_toman: float) -> int:
     import math
     return int(math.ceil(sale_toman / (TOKEN_PRICE_RIAL / 100.0) - 1e-12))
 
 def kaya_model_rates(model):
-    """Use synchronized KayaAI rates; legacy constants are only a pre-sync bootstrap."""
+    """Return only a synchronized live KayaAI rate; missing/failed DB reads fail closed."""
     try:
         with db() as c:
-            row = c.execute("SELECT input_toman_m, output_toman_m FROM kaya_model_rates WHERE model=?", (model,)).fetchone()
-            sync = c.execute("SELECT status FROM kaya_price_sync WHERE id=1").fetchone()
-        if row and float(row[0]) > 0 and float(row[1]) > 0:
-            return float(row[0]), float(row[1])
-        # Once a catalog snapshot exists, never silently price an unlisted model
-        # from an old hard-coded rate: fail closed instead of risking a loss.
-        if sync and sync[0] == "ok":
+            row = c.execute(
+                "SELECT input_toman_m, output_toman_m FROM kaya_model_rates WHERE model=?",
+                (model,),
+            ).fetchone()
+        if not row:
             return None
+        input_rate, output_rate = float(row[0]), float(row[1])
+        if (not math.isfinite(input_rate) or not math.isfinite(output_rate)
+                or input_rate <= 0 or output_rate <= 0):
+            return None
+        return input_rate, output_rate
     except Exception:
-        pass
-    return KAYA_RATES_TOMAN_PER_M.get(model)
+        return None
 
 def kaya_charge_tenths(model, input_tokens, output_tokens):
     """Return wallet tenths (10 Toman each), targeting 25% gross margin."""
@@ -2082,8 +2085,15 @@ def kaya_claim_site_id(site_id, user_id, credits, model):
         return cur.rowcount == 1
 
 def kaya_actual_cost_toman(credits):
+    """Convert provider credits only when a verified live FX snapshot exists."""
     rate = kaya_credit_toman_rate()
-    value = float(credits) * rate
+    if rate is None:
+        return None
+    try:
+        credits = float(credits)
+        value = credits * rate
+    except (TypeError, ValueError):
+        return None
     if not math.isfinite(value) or value <= 0:
         return None
     return value
