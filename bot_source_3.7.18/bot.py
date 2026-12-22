@@ -441,6 +441,11 @@ def init_db():
             user_id INTEGER NOT NULL, day TEXT NOT NULL, kind TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY (user_id, day, kind)
         )""")
+        c.execute("""CREATE TABLE IF NOT EXISTS free_usage_reservations (
+            reservation_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, day TEXT NOT NULL,
+            kind TEXT NOT NULL, created_at TEXT NOT NULL
+        )""")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_free_reservations_user_day ON free_usage_reservations(user_id,day,kind)")
         c.execute("""CREATE TABLE IF NOT EXISTS kaya_billed_ids (
             site_id TEXT PRIMARY KEY, user_id INTEGER, credits REAL, model TEXT, created_at TEXT NOT NULL
         )""")
@@ -3201,6 +3206,60 @@ def free_usage_add(user_id, kind):
     with db() as c:
         c.execute("INSERT INTO free_usage(user_id,day,kind,count) VALUES(?,?,?,1) "
                   "ON CONFLICT(user_id,day,kind) DO UPDATE SET count=count+1", (user_id, tehran_day(), kind))
+
+def free_usage_reserve(user_id, kind, lease_minutes=15):
+    """Atomically reserve one free request across bot/API processes."""
+    if user_id == ADMIN_ID:
+        return "admin"
+    day = tehran_day()
+    now = datetime.now(timezone.utc)
+    cutoff = (now - timedelta(minutes=lease_minutes)).isoformat()
+    reservation_id = secrets.token_urlsafe(24)
+    limit = FREE_TEXT_DAILY_LIMIT if kind == "text" else FREE_IMAGE_DAILY_LIMIT
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        c.execute("DELETE FROM free_usage_reservations WHERE created_at<?", (cutoff,))
+        row = c.execute(
+            "SELECT count FROM free_usage WHERE user_id=? AND day=? AND kind=?",
+            (user_id, day, kind)
+        ).fetchone()
+        used = int(row[0]) if row else 0
+        pending = c.execute(
+            "SELECT COUNT(*) FROM free_usage_reservations WHERE user_id=? AND day=? AND kind=?",
+            (user_id, day, kind)
+        ).fetchone()[0]
+        if used + int(pending) >= limit:
+            return None
+        c.execute(
+            "INSERT INTO free_usage_reservations(reservation_id,user_id,day,kind,created_at) VALUES(?,?,?,?,?)",
+            (reservation_id, user_id, day, kind, now.isoformat())
+        )
+    return reservation_id
+
+def free_usage_commit(reservation_id):
+    if not reservation_id or reservation_id == "admin":
+        return True
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        row = c.execute(
+            "SELECT user_id,day,kind FROM free_usage_reservations WHERE reservation_id=?",
+            (reservation_id,)
+        ).fetchone()
+        if not row:
+            return False
+        c.execute(
+            "INSERT INTO free_usage(user_id,day,kind,count) VALUES(?,?,?,1) "
+            "ON CONFLICT(user_id,day,kind) DO UPDATE SET count=count+1",
+            (row["user_id"], row["day"], row["kind"])
+        )
+        c.execute("DELETE FROM free_usage_reservations WHERE reservation_id=?", (reservation_id,))
+    return True
+
+def free_usage_release(reservation_id):
+    if not reservation_id or reservation_id == "admin":
+        return
+    with db() as c:
+        c.execute("DELETE FROM free_usage_reservations WHERE reservation_id=?", (reservation_id,))
 
 def free_daily_left(user_id, kind):
     if user_id == ADMIN_ID:
