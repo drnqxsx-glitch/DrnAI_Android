@@ -75,7 +75,12 @@ async def health():
 async def pair(req: PairRequest, request: Request):
     now = utcnow()
     client_ip = request.client.host if request.client else "unknown"
-    recent = [stamp for stamp in _PAIR_ATTEMPTS.get(client_ip, []) if now.timestamp() - stamp < 60]
+    cutoff = now.timestamp() - 60
+    if len(_PAIR_ATTEMPTS) > 1024:
+        for ip in list(_PAIR_ATTEMPTS)[:256]:
+            if not _PAIR_ATTEMPTS[ip] or _PAIR_ATTEMPTS[ip][-1] < cutoff:
+                _PAIR_ATTEMPTS.pop(ip, None)
+    recent = [stamp for stamp in _PAIR_ATTEMPTS.get(client_ip, []) if stamp >= cutoff]
     if len(recent) >= 10:
         raise HTTPException(429, "تعداد تلاش‌های اتصال زیاد است؛ یک دقیقه دیگر دوباره تلاش کنید.")
     recent.append(now.timestamp())
@@ -193,15 +198,11 @@ async def verify_invoice(invoice_id: int, uid: int = Depends(current_user)):
             (f"ZP:{ref_id}", now_iso, invoice_id, uid)
         )
         if cur.rowcount == 1:
-            tenths = int(req["tokens"]) * 10
-            c.execute("INSERT OR IGNORE INTO wallets(user_id) VALUES(?)", (uid,))
-            c.execute(
-                "UPDATE wallets SET balance_tenths=balance_tenths+?, purchased_tenths=purchased_tenths+? WHERE user_id=?",
-                (tenths, tenths, uid)
-            )
-            c.execute(
-                "INSERT INTO wallet_transactions(user_id,delta_tenths,kind,description,created_at) VALUES(?,?,?,?,?)",
-                (uid, tenths, "purchase", f"پرداخت خودکار اپلیکیشن #{invoice_id} (Ref:{ref_id})", now_iso)
+            # Status transition and idempotent credit share one SQLite transaction.
+            bot._wallet_credit_once(
+                c, uid, int(req["tokens"]),
+                f"پرداخت خودکار اپلیکیشن #{invoice_id} (Ref:{ref_id})",
+                f"android-invoice:{invoice_id}",
             )
     bot.grant_referral_on_first_approval(uid)
     return {"ok": True, "status": "approved", "tokens": int(req["tokens"]), "reference": str(ref_id)}
