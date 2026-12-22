@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -101,6 +102,7 @@ private fun DrnTheme(content: @Composable () -> Unit) {
 }
 
 private data class ChatLine(val role: String, val content: String)
+private data class ChatConversation(val id: Int, val title: String)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -114,6 +116,8 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
     var status by remember { mutableStateOf("برای شروع، در تلگرام دستور /app_pair را ارسال کنید.") }
     var busy by remember { mutableStateOf(false) }
     var tab by remember { mutableStateOf("chat") }
+    var activeConversationId by remember { mutableStateOf<Int?>(null) }
+    val conversations = remember { mutableStateListOf<ChatConversation>() }
     val lines = remember { mutableStateListOf<ChatLine>() }
     val scope = rememberCoroutineScope()
     val chatListState = rememberLazyListState()
@@ -147,8 +151,18 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
         model = m.optString("model_label", m.optString("model_id", "—"))
     }
 
-    suspend fun loadHistory() {
-        val result = api("/v1/history")
+    suspend fun loadConversations() {
+        val result = api("/v1/conversations")
+        val rows = result.optJSONArray("conversations") ?: JSONArray()
+        conversations.clear()
+        for (i in 0 until rows.length()) {
+            val item = rows.optJSONObject(i) ?: continue
+            conversations.add(ChatConversation(item.optInt("id"), item.optString("title", "گفت‌وگوی جدید")))
+        }
+    }
+
+    suspend fun loadHistory(conversationId: Int) {
+        val result = api("/v1/history?conversation_id=$conversationId")
         val rows = result.optJSONArray("messages") ?: JSONArray()
         lines.clear()
         for (i in 0 until rows.length()) {
@@ -157,9 +171,25 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
         }
     }
 
+    suspend fun createConversation() {
+        val result = api("/v1/conversations", "POST", JSONObject())
+        val id = result.optInt("id")
+        activeConversationId = id
+        lines.clear()
+        loadConversations()
+    }
+
     LaunchedEffect(token) {
         if (token != null) {
-            try { refresh(); loadHistory(); status = "اتصال برقرار است." }
+            try {
+                refresh()
+                loadConversations()
+                if (conversations.isNotEmpty()) {
+                    activeConversationId = conversations.first().id
+                    loadHistory(conversations.first().id)
+                } else createConversation()
+                status = "اتصال برقرار است."
+            }
             catch (e: Exception) { status = e.message ?: "ارتباط با Backend برقرار نشد." }
         }
     }
@@ -213,19 +243,39 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                         IconButton(onClick = {
                             scope.launch {
                                 busy = true
-                                try { api("/v1/history", "DELETE"); lines.clear(); status = "گفت‌وگوی جدید آماده است." }
+                                try { createConversation(); status = "گفت‌وگوی جدید آماده است." }
                                 catch (e: Exception) { status = e.message ?: "خطا" }
                                 busy = false
                             }
                         }) { Icon(Icons.Default.Add, "گفت‌وگوی جدید", tint = MaterialTheme.colorScheme.secondary) }
                         IconButton(onClick = {
-                            scope.launch { busy = true; try { refresh(); loadHistory(); status = "به‌روزرسانی شد." } catch(e: Exception) { status = e.message ?: "خطا" }; busy = false }
+                            scope.launch { busy = true; try { refresh(); loadConversations(); activeConversationId?.let { loadHistory(it) }; status = "به‌روزرسانی شد." } catch(e: Exception) { status = e.message ?: "خطا" }; busy = false }
                         }) { Icon(Icons.Default.Refresh, "تازه‌سازی") }
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     AssistChip(onClick = { tab = "chat" }, label = { Text(model, maxLines = 1) }, leadingIcon = { Icon(Icons.Default.AutoAwesome, null) })
                     AssistChip(onClick = { tab = "wallet" }, label = { Text("$balance توکن") }, leadingIcon = { Icon(Icons.Default.AccountBalanceWallet, null) })
+                }
+                if (tab == "chat" && conversations.isNotEmpty()) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(vertical = 4.dp)) {
+                        items(conversations) { conversation ->
+                            AssistChip(
+                                onClick = {
+                                    scope.launch {
+                                        busy = true
+                                        try {
+                                            activeConversationId = conversation.id
+                                            loadHistory(conversation.id)
+                                        } catch (e: Exception) { status = e.message ?: "خطا در بارگذاری گفتگو" }
+                                        busy = false
+                                    }
+                                },
+                                label = { Text(conversation.title, maxLines = 1) },
+                                leadingIcon = { if (conversation.id == activeConversationId) Icon(Icons.Default.Chat, null) }
+                            )
+                        }
+                    }
                 }
                 Spacer(Modifier.height(12.dp))
                 TabRow(selectedTabIndex = if (tab == "chat") 0 else 1, containerColor = Color.Transparent) {
@@ -303,8 +353,10 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                                     scope.launch {
                                         busy = true
                                         try {
-                                            val result = api("/v1/chat", "POST", JSONObject().put("message", msg))
+                                            val conversationId = activeConversationId ?: throw IOException("ابتدا گفت‌وگوی جدید بسازید.")
+                                            val result = api("/v1/chat", "POST", JSONObject().put("message", msg).put("conversation_id", conversationId))
                                             lines.add(ChatLine("assistant", result.optString("answer")))
+                                            loadConversations()
                                             balance = api("/v1/wallet").optString("balance", balance)
                                         } catch (e: Exception) {
                                             lines.add(ChatLine("assistant", "⚠️ ${e.message ?: "خطا"}"))
