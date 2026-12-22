@@ -22,6 +22,11 @@ Required: `TELEGRAM_BOT_TOKEN` and `ADMIN_ID`. Provider API keys are optional an
 - `/reset` — clear the current conversation history.
 - `/jobs` — check pending image-generation jobs.
 - `/app_pair` — pair the Android client using a one-time code.
+- `/survey` — rate the bot and submit feedback.
+- `/support` (main-menu button) — submit a support ticket.
+- `/tickets` — admin: list open support tickets.
+- `/ticket_reply ID TEXT` — admin: answer a ticket.
+- `/broadcast` — admin: prepare a campaign, preview it, then confirm delivery.
 
 ## Billing and database safety
 
@@ -39,4 +44,4 @@ python -m py_compile bot.py
 python -m unittest discover -s tests -v
 ```
 
-The repository CI checks supported Python versions. A passing syntax/unit-test workflow is necessary but does not replace provider integration tests, payment sandbox tests, Android build verification, or a staged production rollout.
+Admin campaigns require an explicit confirmation before delivery. Feedback is limited to one rating per user per Tehran calendar day. Support tickets are stored in the shared SQLite database and can be answered from Telegram.\n\nThe repository CI checks supported Python versions and builds the Android debug APK. A passing syntax/unit-test workflow is necessary but does not replace provider integration tests, payment sandbox tests, Android build verification, or a staged production rollout.
