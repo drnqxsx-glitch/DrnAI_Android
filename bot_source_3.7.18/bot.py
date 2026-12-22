@@ -3650,20 +3650,41 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
     ws_active_txt = ""
     if mode == "text" and provider == "kaya" and context.user_data.get("text_tier") == "paid" and should_use_paid_web_search(prompt, {**context.user_data, "_bot_ws_override": context.application.bot_data.get("paid_web_search_enabled_override")}):
         ws_active_txt = t(lang, "ws_active")
-    status_msg = await update.message.reply_text(t(lang, "preparing_reply", model=short_model_name(selected_model(user_id, provider)), ws=ws_active_txt))
     active_model = selected_model(user_id, provider)
     paid_lock_held = False
-    if paid_text_reserved:
-        await KAYA_PAID_LOCK.acquire()
-        paid_lock_held = True
     req_started = datetime.now(timezone.utc)
     web_hits = []
-    messages_to_send = with_system_prompt(history, lang=lang)
-    context.user_data["_bot_ws_override"] = context.application.bot_data.get("paid_web_search_enabled_override")
-    if mode == "text" and paid_text_reserved and provider == "kaya" and context.user_data.get("text_tier") == "paid" and should_use_paid_web_search(prompt, context.user_data):
-        web_hits = await perform_paid_web_search(prompt)
-        if web_hits:
-            messages_to_send = [messages_to_send[0], build_web_search_context_message(prompt, web_hits)] + messages_to_send[1:]
+    status_msg = None
+    try:
+        status_msg = await update.message.reply_text(t(lang, "preparing_reply", model=short_model_name(active_model), ws=ws_active_txt))
+        if paid_text_reserved:
+            await KAYA_PAID_LOCK.acquire()
+            paid_lock_held = True
+        messages_to_send = with_system_prompt(history, lang=lang)
+        context.user_data["_bot_ws_override"] = context.application.bot_data.get("paid_web_search_enabled_override")
+        if mode == "text" and paid_text_reserved and provider == "kaya" and context.user_data.get("text_tier") == "paid" and should_use_paid_web_search(prompt, context.user_data):
+            web_hits = await perform_paid_web_search(prompt)
+            if web_hits:
+                messages_to_send = [messages_to_send[0], build_web_search_context_message(prompt, web_hits)] + messages_to_send[1:]
+    except Exception as preflight_error:
+        if paid_text_reserved:
+            wallet_refund(user_id, reserve_tenths, "text", "بازپرداخت خطای آماده‌سازی درخواست پولی",
+                          refund_key=f"txt_preflight:{user_id}:{int(req_started.timestamp())}:{active_model}")
+            paid_text_reserved = False
+        if paid_lock_held:
+            KAYA_PAID_LOCK.release()
+            paid_lock_held = False
+        if history and history[-1].get("role") == "user":
+            history.pop()
+        record_usage(user_id, provider, active_model, "text", status="error", detail=f"preflight: {preflight_error}")
+        try:
+            if status_msg:
+                await status_msg.edit_text(t(lang, "err_prefix", msg=str(preflight_error)[:2000]))
+            else:
+                await update.message.reply_text(t(lang, "err_prefix", msg=str(preflight_error)[:2000]))
+        except Exception:
+            logging.exception("Could not report paid request preflight failure")
+        return
     try:
         answer, usage, model, response_headers, provider = await chat_with_failover(provider, messages_to_send, active_model, user_id, paid_max_tokens, not paid_text_reserved)
         history.append({"role": "assistant", "content": answer})
