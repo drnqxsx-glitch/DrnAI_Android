@@ -21,7 +21,7 @@
 ```bash
 cp .env.example .env
 nano .env
-python -m pip install -r requirements.txt
+python -m pip install -r requirements-telegram.txt
 bash start.sh
 ```
 
