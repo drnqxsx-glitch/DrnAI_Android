@@ -26,38 +26,42 @@ app.add_middleware(
 bot.init_db()
 bot.init_lang_db()
 bot.init_admin_db()
-with bot.db() as _conn:
-    _conn.execute("""CREATE TABLE IF NOT EXISTS support_tickets (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        user_id INTEGER NOT NULL,
-        subject TEXT NOT NULL,
-        message TEXT NOT NULL,
-        status TEXT NOT NULL DEFAULT 'open',
-        admin_reply TEXT NOT NULL DEFAULT '',
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-    )""")
-    _conn.execute("CREATE INDEX IF NOT EXISTS idx_support_tickets_user ON support_tickets(user_id, id)")
-    _conn.execute("""CREATE TABLE IF NOT EXISTS app_conversations (
-        user_id INTEGER NOT NULL,
-        conversation_id TEXT NOT NULL,
-        title TEXT NOT NULL DEFAULT '',
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        PRIMARY KEY(user_id, conversation_id)
-    )""")
-    _columns = {row[1] for row in _conn.execute("PRAGMA table_info(app_chat_messages)").fetchall()}
-    if "conversation_id" not in _columns:
-        _conn.execute("ALTER TABLE app_chat_messages ADD COLUMN conversation_id TEXT NOT NULL DEFAULT 'default'")
-    _conn.execute("CREATE INDEX IF NOT EXISTS idx_app_chat_conversation ON app_chat_messages(user_id, conversation_id, id)")
-    _conn.execute("""CREATE TABLE IF NOT EXISTS app_documents (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        user_id INTEGER NOT NULL,
-        filename TEXT NOT NULL,
-        extracted_text TEXT NOT NULL,
-        created_at TEXT NOT NULL
-    )""")
-    _conn.execute("CREATE INDEX IF NOT EXISTS idx_app_documents_user ON app_documents(user_id, id)")
+def init_api_schema():
+        with bot.db() as _conn:
+        _conn.execute("""CREATE TABLE IF NOT EXISTS support_tickets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            subject TEXT NOT NULL,
+            message TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'open',
+            admin_reply TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )""")
+        _conn.execute("CREATE INDEX IF NOT EXISTS idx_support_tickets_user ON support_tickets(user_id, id)")
+        _conn.execute("""CREATE TABLE IF NOT EXISTS app_conversations (
+            user_id INTEGER NOT NULL,
+            conversation_id TEXT NOT NULL,
+            title TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY(user_id, conversation_id)
+        )""")
+        _columns = {row[1] for row in _conn.execute("PRAGMA table_info(app_chat_messages)").fetchall()}
+        if "conversation_id" not in _columns:
+            _conn.execute("ALTER TABLE app_chat_messages ADD COLUMN conversation_id TEXT NOT NULL DEFAULT 'default'")
+        _conn.execute("CREATE INDEX IF NOT EXISTS idx_app_chat_conversation ON app_chat_messages(user_id, conversation_id, id)")
+        _conn.execute("""CREATE TABLE IF NOT EXISTS app_documents (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            filename TEXT NOT NULL,
+            extracted_text TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )""")
+        _conn.execute("CREATE INDEX IF NOT EXISTS idx_app_documents_user ON app_documents(user_id, id)")
+
+
+init_api_schema()
 
 def utcnow():
     return datetime.now(timezone.utc)
