@@ -2145,10 +2145,13 @@ def kaya_actual_cost_toman(credits):
 async def resolve_kaya_charge(user_id, model, usage, started_at, response_id=None):
     """Final text billing uses authoritative per-request KayaAI credits only."""
     site = await kaya_site_credits(model, started_at, response_id, request_type="chat")
-    if site and kaya_claim_site_id(site[0], user_id, site[1], model):
+    if site:
         cost = kaya_actual_cost_toman(site[1])
-        if cost is not None:
-            return toman_to_wallet_tenths(apply_profit(cost)), "site", f"site_credits={site[1]} id={site[0]} actual_cost_toman={cost:.6f}"
+        if cost is None:
+            return None, "none", f"site_cost_unconvertible; {LAST_SITE_DEBUG}"
+        if not kaya_claim_site_id(site[0], user_id, site[1], model):
+            return None, "duplicate_site_id", f"site_id_already_claimed={site[0]}"
+        return toman_to_wallet_tenths(apply_profit(cost)), "site", f"site_credits={site[1]} id={site[0]} actual_cost_toman={cost:.6f}"
     inline_cost = None
     if isinstance(usage, dict):
         raw = usage.get("cost")
