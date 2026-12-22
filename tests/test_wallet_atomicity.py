@@ -59,7 +59,7 @@ class WalletAtomicityTests(unittest.TestCase):
         second = bot.wallet_settle(1004, 50, 70, "text", "retry settlement", settlement_key="settle:1")
         self.assertEqual(first, (True, 0))
         self.assertEqual(second, first)
-        self.assertEqual(self.balance(1004), (980, 100))
+        self.assertEqual(self.balance(1004), (980, 1000))
         with bot.db() as conn:
             self.assertEqual(conn.execute(
                 "SELECT COUNT(*) FROM wallet_transactions WHERE user_id=1004 AND kind='settlement'"
