@@ -52,6 +52,19 @@ class WalletAtomicityTests(unittest.TestCase):
                 "SELECT COUNT(*) FROM wallet_credit_events WHERE idempotency_key='rollback:1'"
             ).fetchone()[0], 0)
 
+    def test_settlement_is_idempotent(self):
+        with bot.db() as conn:
+            bot._wallet_credit_once(conn, 1004, 100, "seed", "seed:settlement")
+        first = bot.wallet_settle(1004, 50, 70, "text", "first settlement", settlement_key="settle:1")
+        second = bot.wallet_settle(1004, 50, 70, "text", "retry settlement", settlement_key="settle:1")
+        self.assertEqual(first, (True, 0))
+        self.assertEqual(second, first)
+        self.assertEqual(self.balance(1004), (980, 100))
+        with bot.db() as conn:
+            self.assertEqual(conn.execute(
+                "SELECT COUNT(*) FROM wallet_transactions WHERE user_id=1004 AND kind='settlement'"
+            ).fetchone()[0], 1)
+
     def test_promo_redemption_and_credit_are_atomic_and_once(self):
         with bot.db() as conn:
             conn.execute(
