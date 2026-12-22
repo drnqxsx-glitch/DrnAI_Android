@@ -509,6 +509,12 @@ def init_db():
             role TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL
         )""")
         c.execute("CREATE INDEX IF NOT EXISTS idx_app_chat_user_id ON app_chat_messages(user_id, id)")
+        c.execute("""CREATE TABLE IF NOT EXISTS telegram_chat_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,
+            provider TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )""")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_telegram_history_user_provider ON telegram_chat_history(user_id, provider, id)")
         c.execute("""CREATE TABLE IF NOT EXISTS support_tickets (
             id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,
             subject TEXT NOT NULL, message TEXT NOT NULL,
@@ -3262,6 +3268,25 @@ def with_system_prompt(history, lang="fa", assistant_mode="general"):
         prompt += "\n\nACTIVE ASSISTANT MODE: " + presets[assistant_mode]
     return [{"role": "system", "content": prompt}] + list(history)
 
+def load_chat_history(user_id: int, provider: str, limit: int = 12):
+    with db() as c:
+        rows = c.execute(
+            "SELECT role,content FROM telegram_chat_history WHERE user_id=? AND provider=? ORDER BY id DESC LIMIT ?",
+            (int(user_id), str(provider), max(1, min(30, int(limit)))),
+        ).fetchall()
+    return [{"role": row["role"], "content": row["content"]} for row in reversed(rows)]
+
+def save_chat_history(user_id: int, provider: str, history):
+    clean = [m for m in history if m.get("role") in ("user", "assistant") and isinstance(m.get("content"), str)]
+    clean = clean[-12:]
+    now = datetime.now(timezone.utc).isoformat()
+    with db() as c:
+        c.execute("DELETE FROM telegram_chat_history WHERE user_id=? AND provider=?", (int(user_id), str(provider)))
+        c.executemany(
+            "INSERT INTO telegram_chat_history(user_id,provider,role,content,created_at) VALUES(?,?,?,?,?)",
+            [(int(user_id), str(provider), m["role"], m["content"][:24000], now) for m in clean],
+        )
+
 def trim_history(history, max_chars=24000, max_msgs=12):
     history[:] = history[-max_msgs:]
     while len(history) > 1 and sum(len(str(m.get("content", ""))) for m in history) > max_chars:
@@ -3939,7 +3964,10 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         context.user_data["_free_kind"] = "text"
     histories = context.user_data.setdefault("history", {})
-    history = histories.setdefault(provider, [])
+    history_provider = provider
+    history = histories.setdefault(history_provider, [])
+    if not history:
+        history.extend(load_chat_history(user_id, provider))
     history.append({"role": "user", "content": prompt})
     trim_history(history)
     ws_active_txt = ""
@@ -3984,6 +4012,7 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
         answer, usage, model, response_headers, provider = await chat_with_failover(provider, messages_to_send, active_model, user_id, paid_max_tokens, not paid_text_reserved)
         history.append({"role": "assistant", "content": answer})
         trim_history(history)
+        save_chat_history(user_id, history_provider, history)
         if paid_text_reserved:
             actual_tenths, bill_src, bill_note = await resolve_kaya_charge(
                 user_id, active_model, usage, req_started, usage.get("_response_id"))
@@ -4117,6 +4146,8 @@ async def jobs_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def reset(update: Update, context: ContextTypes.DEFAULT_TYPE):
     lang = get_user_lang(update.effective_user.id, context) if update.effective_user else "fa"
     context.user_data["history"] = {}
+    with db() as c:
+        c.execute("DELETE FROM telegram_chat_history WHERE user_id=?", (update.effective_user.id,))
     await update.message.reply_text(t(lang, "reset_done"))
 
 
