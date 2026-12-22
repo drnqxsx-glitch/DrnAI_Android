@@ -441,6 +441,10 @@ def init_db():
             delta_tenths INTEGER NOT NULL, kind TEXT NOT NULL, description TEXT DEFAULT '',
             created_at TEXT NOT NULL
         )""")
+        c.execute("""CREATE TABLE IF NOT EXISTS wallet_credit_keys (
+            credit_key TEXT PRIMARY KEY, user_id INTEGER NOT NULL,
+            tokens INTEGER NOT NULL, created_at TEXT NOT NULL
+        )""")
         c.execute("""CREATE TABLE IF NOT EXISTS free_usage (
             user_id INTEGER NOT NULL, day TEXT NOT NULL, kind TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY (user_id, day, kind)
@@ -925,14 +929,37 @@ def wallet_refund(user_id, tenths, kind, description, refund_key=None):
                   (user_id, tenths, 'refund', description, now))
     return True
 
-def wallet_add_tokens(user_id, tokens, description, payment_id=None):
-    tenths=int(tokens)*10; now=datetime.now(timezone.utc).isoformat()
-    with db() as c:
+def wallet_add_tokens(user_id, tokens, description, payment_id=None, conn=None):
+    """Credit wallet once per logical event; pass conn to include the credit in a larger transaction."""
+    tokens = int(tokens)
+    if tokens <= 0:
+        return False
+    tenths = tokens * 10
+    now = datetime.now(timezone.utc).isoformat()
+
+    def _apply(c):
+        if payment_id is not None:
+            cur = c.execute(
+                "INSERT OR IGNORE INTO wallet_credit_keys(credit_key,user_id,tokens,created_at) VALUES(?,?,?,?)",
+                (str(payment_id), int(user_id), tokens, now),
+            )
+            if cur.rowcount != 1:
+                return False
         c.execute("INSERT OR IGNORE INTO wallets(user_id) VALUES(?)", (user_id,))
-        c.execute("UPDATE wallets SET balance_tenths=balance_tenths+?, purchased_tenths=purchased_tenths+? WHERE user_id=?",
-                  (tenths,tenths,user_id))
-        c.execute("INSERT INTO wallet_transactions(user_id,delta_tenths,kind,description,created_at) VALUES(?,?,?,?,?)",
-                  (user_id,tenths,'purchase',description,now))
+        c.execute(
+            "UPDATE wallets SET balance_tenths=balance_tenths+?, purchased_tenths=purchased_tenths+? WHERE user_id=?",
+            (tenths, tenths, user_id),
+        )
+        c.execute(
+            "INSERT INTO wallet_transactions(user_id,delta_tenths,kind,description,created_at) VALUES(?,?,?,?,?)",
+            (user_id, tenths, "purchase", str(description)[:500], now),
+        )
+        return True
+
+    if conn is not None:
+        return _apply(conn)
+    with db() as c:
+        return _apply(c)
 
 def wallet_create_payment(user_id, tokens):
     now_dt = datetime.now(timezone.utc); now = now_dt.isoformat()
@@ -951,37 +978,49 @@ def wallet_create_payment(user_id, tokens):
 
 
 def calc_profit_tenths(wallet_tenths: int) -> int:
+    from decimal import Decimal, ROUND_HALF_UP
+    wallet_tenths = int(wallet_tenths)
     if wallet_tenths <= 0:
         return 0
-    p = PROFIT_PERCENT / 100.0
+    amount = Decimal(wallet_tenths)
+    margin = Decimal(str(PROFIT_PERCENT)) / Decimal(100)
     if PROFIT_MODE == "markup":
-        base = wallet_tenths / (1.0 + p)
-        return max(0, wallet_tenths - int(round(base)))
-    return max(0, int(round(wallet_tenths * p)))
+        base = amount / (Decimal(1) + margin)
+        profit = amount - base
+    else:
+        profit = amount * margin
+    return max(0, int(profit.to_integral_value(rounding=ROUND_HALF_UP)))
 
 def record_paid_ledger(user_id: int, kind: str, model: str, source: str,
                        sale_tenths: int, detail: str = "", actual_provider_cost_toman=None):
+    """Record profit only when the upstream cost is verified; use decimal arithmetic."""
+    from decimal import Decimal, InvalidOperation, ROUND_FLOOR
+    sale_tenths = int(sale_tenths)
     if sale_tenths <= 0:
         return
-    sale_toman = sale_tenths * (TOKEN_PRICE_RIAL / 100.0)
+    unit_toman = Decimal(TOKEN_PRICE_RIAL) / Decimal(100)
+    sale_toman = Decimal(sale_tenths) * unit_toman
     if actual_provider_cost_toman is None:
-        m = re.search(r"actual_cost_toman=([0-9]+(?:\.[0-9]+)?)", str(detail))
-        if m:
-            actual_provider_cost_toman = float(m.group(1))
-    if actual_provider_cost_toman is None or not math.isfinite(float(actual_provider_cost_toman)):
-        # Do not manufacture a 25% profit figure when actual upstream cost is unknown.
-        cost_toman = 0.0
+        match = re.search(r"actual_cost_toman=([0-9]+(?:\.[0-9]+)?)", str(detail))
+        if match:
+            actual_provider_cost_toman = match.group(1)
+    try:
+        cost_toman = Decimal(str(actual_provider_cost_toman))
+    except (InvalidOperation, TypeError, ValueError):
+        cost_toman = None
+    if cost_toman is None or not cost_toman.is_finite() or cost_toman < 0:
+        # Never manufacture a profit figure when upstream cost is unknown or invalid.
+        cost_toman = Decimal(0)
         profit_tenths = 0
-        detail = (detail + " [profit_unverified]")[:500]
+        detail = (str(detail) + " [profit_unverified]")[:500]
     else:
-        cost_toman = max(0.0, float(actual_provider_cost_toman))
-        profit_tenths = int(math.floor((sale_toman - cost_toman) / (TOKEN_PRICE_RIAL / 100.0)))
+        profit_tenths = int(((sale_toman - cost_toman) / unit_toman).to_integral_value(rounding=ROUND_FLOOR))
     with db() as c:
         c.execute(
             """INSERT INTO paid_ledger(ts,user_id,kind,model,source,provider_cost_toman,sale_tenths,profit_tenths,detail)
                VALUES(?,?,?,?,?,?,?,?,?)""",
             (datetime.now(timezone.utc).isoformat(), int(user_id), kind, str(model), str(source),
-             float(cost_toman), int(sale_tenths), int(profit_tenths), (detail or "")[:500]),
+             float(cost_toman), sale_tenths, int(profit_tenths), (detail or "")[:500]),
         )
 
 def wallet_text(user_id, lang="fa"):
@@ -2300,7 +2339,10 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         with db() as c:
             has_tx = c.execute("SELECT 1 FROM wallet_transactions WHERE user_id=? LIMIT 1", (uid,)).fetchone()
         if not has_tx:
-            wallet_add_tokens(uid, WELCOME_BONUS_TOKENS, "هدیه خوش‌آمدگویی VIP")
+            wallet_add_tokens(
+                uid, WELCOME_BONUS_TOKENS, "هدیه خوش‌آمدگویی VIP",
+                payment_id=f"welcome:{int(uid)}"
+            )
     cur_lang = get_user_lang(uid, context)
     picker_msg = (
         "زبان 🇮🇷 ربات را انتخاب کن / 🇬🇧 Choose bot language:\n\n"
@@ -3426,9 +3468,14 @@ def redeem_promo_code(user_id: int, raw_code: str, lang: str = "fa") -> tuple[bo
         )
         if cur.rowcount != 1:
             return False, b(lang, "ظرفیت استفاده از این کد تخفیف تمام شده است.", "This promo code has reached its usage limit.")
-        c.execute("INSERT INTO promo_redemptions(code,user_id,redeemed_at) VALUES(?,?,?)", (code, user_id, now))
         tokens = int(row["tokens"])
-    wallet_add_tokens(user_id, tokens, f"کد تخفیف {code}")
+        if not wallet_add_tokens(
+            user_id, tokens, f"کد تخفیف {code}",
+            payment_id=f"promo:{code}:{int(user_id)}", conn=c
+        ):
+            c.rollback()
+            return False, b(lang, "این کد قبلاً اعمال شده است.", "This promo code was already credited.")
+        c.execute("INSERT INTO promo_redemptions(code,user_id,redeemed_at) VALUES(?,?,?)", (code, user_id, now))
     return True, (f"کد ✅ <b>{html_escape(code)}</b> اعمال شد و <b>{tokens} توکن</b> به کیف پولت اضافه شد."
                   if lang != "en" else f"✅ Promo code <b>{html_escape(code)}</b> applied. <b>{tokens} tokens</b> were added to your wallet.")
 
