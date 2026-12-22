@@ -25,7 +25,10 @@ class ApiSessionTests(unittest.TestCase):
         api_server.bot.init_admin_db()
         api_server.init_api_schema()
         api_server._PAIR_ATTEMPTS.clear()
+        api_server._last_request.clear()
+        api_server._chat_locks.clear()
         api_server._image_last_request.clear()
+        api_server._image_locks.clear()
         self.client = TestClient(api_server.app)
 
     def tearDown(self):
