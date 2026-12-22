@@ -390,6 +390,8 @@ async def chat(req: ChatRequest, uid: int = Depends(current_user)):
                     "UPDATE app_conversations SET updated_at=? WHERE user_id=? AND conversation_id=?",
                     (now_iso, uid, conversation_id),
                 )
+                if req.document_id is not None:
+                    c.execute("DELETE FROM app_documents WHERE id=? AND user_id=?", (req.document_id, uid))
             bot.record_usage(uid, used_provider, used_model, "text", usage, "ok", detail="Android local app")
             bot.free_usage_add(uid, "text")
             return {
