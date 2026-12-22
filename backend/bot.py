@@ -1599,6 +1599,7 @@ def main_menu(user_id=None, lang="fa"):
     buttons = [
         [InlineKeyboardButton("💬 Text Chat" if is_en else "گفت‌وگوی 💬 متنی", callback_data="text")],
         [InlineKeyboardButton("🖼 Image Studio" if is_en else "ساخت 🖼 تصویر", callback_data="image")],
+        [InlineKeyboardButton("🧠 Assistants" if is_en else "🧠 دستیارهای آماده", callback_data="assistants")],
         [InlineKeyboardButton("👛 Wallet" if is_en else "کیف 👛 پول", callback_data="wallet")],
         [InlineKeyboardButton("📜 Terms & Privacy" if is_en else "قوانین 📜 و حریم خصوصی", callback_data="terms")],
         [InlineKeyboardButton("🛟 Support" if is_en else "پشتیبانی 🛟", callback_data="support")],
@@ -2435,6 +2436,33 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = q.from_user.id
     action = q.data
     lang = get_user_lang(user_id, context)
+    if action == "assistants":
+        await q.edit_message_text(
+            "دستیار موردنظر را انتخاب کن:" if lang == "fa" else "Choose an assistant:",
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton("💻 برنامه‌نویسی" if lang == "fa" else "💻 Coding", callback_data="assistant:code")],
+                [InlineKeyboardButton("🌍 ترجمه" if lang == "fa" else "🌍 Translation", callback_data="assistant:translate")],
+                [InlineKeyboardButton("✍️ نویسندگی و محتوا" if lang == "fa" else "✍️ Writing & Content", callback_data="assistant:writer")],
+                [InlineKeyboardButton("📊 تحلیل و پژوهش" if lang == "fa" else "📊 Analysis", callback_data="assistant:analyst")],
+                [InlineKeyboardButton("💬 عمومی" if lang == "fa" else "💬 General", callback_data="assistant:general")],
+                [InlineKeyboardButton(t(lang, "main_menu_btn"), callback_data="home")],
+            ]),
+        )
+        return
+    if action.startswith("assistant:"):
+        mode_name = action.split(":", 1)[1]
+        if mode_name not in {"general", "code", "translate", "writer", "analyst"}:
+            await q.answer("حالت نامعتبر است.", show_alert=True)
+            return
+        context.user_data["assistant_mode"] = mode_name
+        context.user_data["mode"] = "text"
+        labels = {"general":"عمومی","code":"برنامه‌نویسی","translate":"ترجمه","writer":"نویسندگی","analyst":"تحلیل"}
+        label = labels.get(mode_name, mode_name)
+        await q.edit_message_text(
+            f"دستیار «{label}» فعال شد. درخواستت را بفرست." if lang == "fa" else f"{mode_name.title()} assistant activated. Send your request.",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(t(lang, "main_menu_btn"), callback_data="home")]]),
+        )
+        return
     if action.startswith("survey:rate:"):
         try:
             rating = int(action.rsplit(":", 1)[1])
@@ -3220,10 +3248,18 @@ DEFAULT_SYSTEM_PROMPT = (
 )
 SYSTEM_PROMPT = os.getenv("SYSTEM_PROMPT", "").strip() or DEFAULT_SYSTEM_PROMPT
 
-def with_system_prompt(history, lang="fa"):
+def with_system_prompt(history, lang="fa", assistant_mode="general"):
     prompt = SYSTEM_PROMPT.replace("{date}", datetime.now().strftime("%Y-%m-%d"))
     if lang == "en":
         prompt += "\n- IMPORTANT: The user selected English UI; reply in English unless they explicitly ask for Persian."
+    presets = {
+        "code": "Act as a senior software engineer. Inspect assumptions, produce maintainable secure code, explain important trade-offs, and include tests when useful.",
+        "translate": "Act as a professional translator. Preserve meaning, tone, formatting and terminology; do not add commentary unless asked.",
+        "writer": "Act as an expert editor and content writer. Match the requested audience, tone and format; prioritize clarity and originality.",
+        "analyst": "Act as a rigorous analyst. Separate facts from assumptions, show reasoning summaries, identify risks and quantify uncertainty.",
+    }
+    if assistant_mode in presets:
+        prompt += "\n\nACTIVE ASSISTANT MODE: " + presets[assistant_mode]
     return [{"role": "system", "content": prompt}] + list(history)
 
 def trim_history(history, max_chars=24000, max_msgs=12):
@@ -3919,7 +3955,7 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if paid_text_reserved:
             await KAYA_PAID_LOCK.acquire()
             paid_lock_held = True
-        messages_to_send = with_system_prompt(history, lang=lang)
+        messages_to_send = with_system_prompt(history, lang=lang, assistant_mode=context.user_data.get("assistant_mode", "general"))
         context.user_data["_bot_ws_override"] = context.application.bot_data.get("paid_web_search_enabled_override")
         if mode == "text" and paid_text_reserved and provider == "kaya" and context.user_data.get("text_tier") == "paid" and should_use_paid_web_search(prompt, context.user_data):
             web_hits = await perform_paid_web_search(prompt)
