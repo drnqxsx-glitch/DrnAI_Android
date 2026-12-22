@@ -2302,6 +2302,8 @@ def _paid_text_unlock_status(user_id):
     if user_id == ADMIN_ID:
         return True, 0, 0
     bal = int(wallet_balance(user_id)["balance_tenths"])
+    if kaya_credit_toman_rate() is None:
+        return False, bal, 1
     live_models = [
         mid for mid in KAYA_ALLOWED_MODEL_IDS
         if kaya_model_rates(mid) is not None
