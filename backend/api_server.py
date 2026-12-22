@@ -18,7 +18,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost", "http://127.0.0.1"],
     allow_credentials=False,
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "DELETE"],
     allow_headers=["Authorization", "Content-Type"],
 )
 
@@ -83,6 +83,8 @@ async def pair(req: PairRequest, request: Request):
     code_hash = digest(req.code)
     token = secrets.token_urlsafe(40)
     token_hash = digest(token)
+    expired = False
+    uid = None
     with bot.db() as c:
         row = c.execute(
             "SELECT user_id, expires_at FROM app_pair_codes WHERE code_hash=?",
@@ -92,17 +94,22 @@ async def pair(req: PairRequest, request: Request):
             raise HTTPException(400, "کد اتصال اشتباه است یا قبلاً استفاده شده.")
         try:
             expires = datetime.fromisoformat(row["expires_at"])
-        except Exception:
+            if expires.tzinfo is None:
+                expires = expires.replace(tzinfo=timezone.utc)
+        except (TypeError, ValueError):
             expires = now - timedelta(seconds=1)
         if expires < now:
             c.execute("DELETE FROM app_pair_codes WHERE code_hash=?", (code_hash,))
-            raise HTTPException(400, "مهلت کد اتصال تمام شده است. در تلگرام /app_pair را دوباره بزنید.")
-        uid = int(row["user_id"])
-        c.execute("DELETE FROM app_pair_codes WHERE code_hash=?", (code_hash,))
-        c.execute(
-            "INSERT INTO app_sessions(token_hash,user_id,created_at,last_used_at) VALUES(?,?,?,?)",
-            (token_hash, uid, now.isoformat(), now.isoformat())
-        )
+            expired = True
+        else:
+            uid = int(row["user_id"])
+            c.execute("DELETE FROM app_pair_codes WHERE code_hash=?", (code_hash,))
+            c.execute(
+                "INSERT INTO app_sessions(token_hash,user_id,created_at,last_used_at) VALUES(?,?,?,?)",
+                (token_hash, uid, now.isoformat(), now.isoformat())
+            )
+    if expired:
+        raise HTTPException(400, "مهلت کد اتصال تمام شده است. در تلگرام /app_pair را دوباره بزنید.")
     return {"access_token": token, "token_type": "bearer", "user_id": uid}
 
 @app.delete("/v1/auth/session")
