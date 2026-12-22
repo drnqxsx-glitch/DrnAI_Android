@@ -47,6 +47,7 @@ async def current_user(authorization: Optional[str] = Header(default=None)) -> i
     token_hash = digest(token)
     now_dt = utcnow()
     now = now_dt.isoformat()
+    expired = False
     with bot.db() as c:
         row = c.execute("SELECT user_id,last_used_at FROM app_sessions WHERE token_hash=?", (token_hash,)).fetchone()
         if not row:
@@ -57,10 +58,13 @@ async def current_user(authorization: Optional[str] = Header(default=None)) -> i
                 last_used = last_used.replace(tzinfo=timezone.utc)
         except (TypeError, ValueError):
             last_used = now_dt - timedelta(days=SESSION_IDLE_DAYS + 1)
-        if now_dt - last_used > timedelta(days=SESSION_IDLE_DAYS):
+        expired = now_dt - last_used > timedelta(days=SESSION_IDLE_DAYS)
+        if expired:
             c.execute("DELETE FROM app_sessions WHERE token_hash=?", (token_hash,))
-            raise HTTPException(401, "نشست به دلیل عدم فعالیت منقضی شده است؛ دوباره اتصال را انجام دهید.")
-        c.execute("UPDATE app_sessions SET last_used_at=? WHERE token_hash=?", (now, token_hash))
+        else:
+            c.execute("UPDATE app_sessions SET last_used_at=? WHERE token_hash=?", (now, token_hash))
+    if expired:
+        raise HTTPException(401, "نشست به دلیل عدم فعالیت منقضی شده است؛ دوباره اتصال را انجام دهید.")
     return int(row["user_id"])
 
 @app.get("/health")
@@ -228,14 +232,13 @@ async def chat(req: ChatRequest, uid: int = Depends(current_user)):
             "گفت‌وگوی VIP در اپلیکیشن هنوز فعال نشده؛ برای جلوگیری از تداخل تسویه کیف پول، فعلاً از ربات تلگرام استفاده کنید."
         )
 
-    if bot.free_daily_left(uid, "text") <= 0 and uid != bot.ADMIN_ID:
-        raise HTTPException(429, "سهمیه رایگان امروز تمام شده است.")
-
     lock = _chat_locks.setdefault(uid, asyncio.Lock())
     async with lock:
         now = asyncio.get_running_loop().time()
         if now - _last_request.get(uid, 0) < 2.0:
             raise HTTPException(429, "برای ارسال پیام بعدی کمی صبر کنید.")
+        if bot.free_daily_left(uid, "text") <= 0 and uid != bot.ADMIN_ID:
+            raise HTTPException(429, "سهمیه رایگان امروز تمام شده است.")
         _last_request[uid] = now
         with bot.db() as c:
             rows = c.execute(
