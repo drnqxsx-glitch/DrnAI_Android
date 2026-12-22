@@ -59,13 +59,15 @@ class PricingPolicyTests(unittest.TestCase):
             self.assertEqual(bot.kaya_model_rates("vendor/model"), (12.5, 25.0))
 
     def test_invalid_live_model_rate_fails_closed(self):
-        for row in ((0, 12), (-1, 12), (float("nan"), 12), (12, float("inf"))):
+        stamp = bot.datetime.now(bot.timezone.utc).isoformat()
+        for row in ((0, 12, stamp), (-1, 12, stamp), (float("nan"), 12, stamp), (12, float("inf"), stamp)):
             with self.subTest(row=row):
                 with patch.object(bot, "db", return_value=FakeConnection(row)):
                     self.assertIsNone(bot.kaya_model_rates("vendor/model"))
 
     def test_valid_live_model_rate_is_returned(self):
-        with patch.object(bot, "db", return_value=FakeConnection((12.5, 25.0))):
+        stamp = bot.datetime.now(bot.timezone.utc).isoformat()
+        with patch.object(bot, "db", return_value=FakeConnection((12.5, 25.0, stamp))):
             self.assertEqual(bot.kaya_model_rates("vendor/model"), (12.5, 25.0))
 
     def test_actual_cost_requires_verified_fx(self):
