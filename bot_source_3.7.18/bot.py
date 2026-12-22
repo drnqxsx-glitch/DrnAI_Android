@@ -4817,7 +4817,7 @@ def _daily_report_text(days=7, lang="fa"):
     else:
         lines.append("No successful model requests." if is_en else "درخواست موفقی برای مدل‌ها ثبت نشده است.")
     lines.append("Profit is unverified/zero where upstream actual cost was unavailable." if is_en else "در مواردی که هزینه واقعی ارائه‌دهنده موجود نبوده، سود تأییدنشده و صفر ثبت شده است.")
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 async def daily_report_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id if update.effective_user else 0
