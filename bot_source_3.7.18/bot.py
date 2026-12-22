@@ -124,8 +124,8 @@ PAID_WEB_SEARCH_QUERY_MODEL = os.getenv("PAID_WEB_SEARCH_QUERY_MODEL", "deepseek
 # --- Profit rule -----------------------------------------------------------
 # PROFIT_MODE=margin : profit is PROFIT_PERCENT of the SALE price (price = cost / 0.75 for 25%).
 # PROFIT_MODE=markup : profit is PROFIT_PERCENT on top of COST     (price = cost * 1.25 for 25%).
-PROFIT_PERCENT = float(os.getenv("PROFIT_PERCENT", "25"))
-PROFIT_MODE = os.getenv("PROFIT_MODE", "margin").strip().lower()
+PROFIT_PERCENT = 25.0
+PROFIT_MODE = "margin"
 KAYA_TOMAN_PER_CREDIT = float(os.getenv("KAYA_TOMAN_PER_CREDIT", "472.46"))
 
 def kaya_credit_toman_rate(max_age_hours=24):
@@ -148,30 +148,49 @@ def kaya_credit_toman_rate(max_age_hours=24):
     except Exception:
         return None
 
-def apply_profit(provider_toman: float) -> float:
-    p = max(0.0, min(90.0, PROFIT_PERCENT)) / 100.0
-    if PROFIT_MODE == "markup":
-        return provider_toman * (1.0 + p)
-    return provider_toman / (1.0 - p)
+def apply_profit(provider_toman):
+    """Apply exactly 25% gross margin using decimal arithmetic."""
+    from decimal import Decimal
+    cost = Decimal(str(provider_toman))
+    if not cost.is_finite() or cost < 0:
+        raise ValueError("provider cost must be a finite non-negative amount")
+    return cost / Decimal("0.75")
 
-def toman_to_wallet_tenths(sale_toman: float) -> int:
-    import math
-    return int(math.ceil(sale_toman / (TOKEN_PRICE_RIAL / 100.0) - 1e-12))
+def toman_to_wallet_tenths(sale_toman):
+    """Round the sale amount upward to the smallest 0.1-token wallet unit."""
+    from decimal import Decimal, ROUND_CEILING
+    amount = Decimal(str(sale_toman))
+    unit = Decimal(TOKEN_PRICE_RIAL) / Decimal(100)
+    if not amount.is_finite() or amount < 0 or unit <= 0:
+        raise ValueError("invalid wallet sale amount")
+    return int((amount / unit).to_integral_value(rounding=ROUND_CEILING))
 
-def kaya_model_rates(model):
-    """Use synchronized KayaAI rates; legacy constants are only a pre-sync bootstrap."""
+def kaya_model_rates(model, max_age_hours=24):
+    """Use only fresh synchronized KayaAI rates; legacy constants are pre-sync bootstrap."""
     try:
         with db() as c:
-            row = c.execute("SELECT input_toman_m, output_toman_m FROM kaya_model_rates WHERE model=?", (model,)).fetchone()
+            row = c.execute(
+                "SELECT input_toman_m,output_toman_m,synced_at FROM kaya_model_rates WHERE model=?",
+                (model,)
+            ).fetchone()
             sync = c.execute("SELECT status FROM kaya_price_sync WHERE id=1").fetchone()
-        if row and float(row[0]) > 0 and float(row[1]) > 0:
-            return float(row[0]), float(row[1])
+        if row:
+            input_rate, output_rate = float(row["input_toman_m"]), float(row["output_toman_m"])
+            stamp = datetime.fromisoformat(str(row["synced_at"]))
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=timezone.utc)
+            age = (datetime.now(timezone.utc) - stamp.astimezone(timezone.utc)).total_seconds()
+            if (not math.isfinite(input_rate) or not math.isfinite(output_rate)
+                    or input_rate <= 0 or output_rate <= 0
+                    or age < 0 or age > max_age_hours * 3600):
+                return None
+            return input_rate, output_rate
         # Once a catalog snapshot exists, never silently price an unlisted model
         # from an old hard-coded rate: fail closed instead of risking a loss.
-        if sync and sync[0] == "ok":
+        if sync and sync["status"] == "ok":
             return None
     except Exception:
-        pass
+        return None
     return KAYA_RATES_TOMAN_PER_M.get(model)
 
 def kaya_charge_tenths(model, input_tokens, output_tokens):
@@ -179,10 +198,11 @@ def kaya_charge_tenths(model, input_tokens, output_tokens):
     rates = kaya_model_rates(model)
     if rates is None:
         raise RuntimeError(f"برای مدل {model} تعرفه معتبر تعریف نشده است؛ هزینه‌ای کسر نشد.")
+    from decimal import Decimal
     provider_toman = (
-        max(0, int(input_tokens)) * rates[0]
-        + max(0, int(output_tokens)) * rates[1]
-    ) / 1_000_000
+        Decimal(max(0, int(input_tokens))) * Decimal(str(rates[0]))
+        + Decimal(max(0, int(output_tokens))) * Decimal(str(rates[1]))
+    ) / Decimal(1_000_000)
     return toman_to_wallet_tenths(apply_profit(provider_toman))
 
 def usage_token_counts(usage):
