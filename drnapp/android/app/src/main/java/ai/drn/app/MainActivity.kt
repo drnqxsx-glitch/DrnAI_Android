@@ -96,7 +96,7 @@ private fun DrnApp(context:Context){
     val store=remember{SecureStore(context)}
     val api=remember{DrnApi(store)}
     val scope=rememberCoroutineScope()
-    var apiBase by remember{mutableStateOf(api.base())}
+    var apiBase by remember{mutableStateOf(api.base().ifBlank{"http://127.0.0.1:8765"})}
     var logged by remember{mutableStateOf(api.token().isNotBlank())}
     var linked by remember{mutableStateOf(false)}
     var page by remember{mutableStateOf("chat")}
