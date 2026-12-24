@@ -5,7 +5,7 @@ on:
   push:
     paths:
       - 'android/**'
-      - 'bot_source_3.7.18/**'
+      - 'bot_source_3.7.20/**'
       - '.github/workflows/android-apk.yml'
 
 jobs:
@@ -25,8 +25,8 @@ jobs:
 
       - name: Validate Telegram bot and Android API syntax
         run: |
-          python -m py_compile bot_source_3.7.18/bot.py
-          python -m py_compile bot_source_3.7.18/android_backend/api_server.py
+          python -m py_compile bot_source_3.7.20/bot.py
+          python -m py_compile bot_source_3.7.20/android_backend/api_server.py
 
       - name: Locate Android SDK
         run: |
@@ -54,5 +54,5 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: DrnAI-3.7.18-debug-apk
+          name: DrnAI-3.7.20-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
