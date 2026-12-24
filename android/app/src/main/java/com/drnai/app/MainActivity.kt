@@ -118,6 +118,7 @@ private fun DrnTheme(content: @Composable () -> Unit) {
 private data class ChatLine(val role: String, val content: String)
 private data class ChatConversation(val id: Int, val title: String)
 private data class DrnModel(val id: String, val name: String, val tier: String, val available: Boolean, val requiredPlan: String = "")
+private data class DrnPlan(val id: String, val price: Int, val days: Int, val dailyText: Int, val dailyImages: Int, val grant: Double)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -130,6 +131,7 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
     var selectedModel by remember { mutableStateOf("") }
     var modelMenu by remember { mutableStateOf(false) }
     val models = remember { mutableStateListOf<DrnModel>() }
+    val plans = remember { mutableStateListOf<DrnPlan>() }
     var chatInput by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("برای شروع، در تلگرام دستور /app_pair را ارسال کنید.") }
     var busy by remember { mutableStateOf(false) }
@@ -177,6 +179,14 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
             selectedModel = models.firstOrNull { it.available }?.id ?: ""
         }
         model = models.firstOrNull { it.id == selectedModel }?.name ?: "مدلی در دسترس نیست"
+        val subscriptionData = api("/subscriptions")
+        val planRows = subscriptionData.optJSONArray("plans") ?: JSONArray()
+        plans.clear()
+        for (i in 0 until planRows.length()) {
+            val p = planRows.optJSONObject(i) ?: continue
+            plans.add(DrnPlan(p.optString("id"), p.optInt("price_toman"), p.optInt("duration_days"),
+                p.optInt("daily_text"), p.optInt("daily_image_generation"), p.optDouble("wallet_grant")))
+        }
     }
 
     suspend fun loadConversations() {
@@ -438,6 +448,32 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                             Button(onClick = {
                                 scope.launch { busy = true; try { refresh(); status = "کیف پول به‌روزرسانی شد." } catch(e: Exception) { status = e.message ?: "خطا" }; busy = false }
                             }, modifier = Modifier.fillMaxWidth()) { Text("به‌روزرسانی موجودی") }
+                            Text("اشتراک‌ها", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                            plans.filter { it.id != "free" }.forEach { p ->
+                                HorizontalDivider(color = Color(0xFF293650))
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(p.id.uppercase(), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
+                                        Text("${p.dailyText} پیام و ${p.dailyImages} تولید تصویر در روز • ${p.days} روز", fontSize = 11.sp, color = Color(0xFFB7C2DA))
+                                        Text("اعتبار کیف پول: ${p.grant} Drn", fontSize = 11.sp, color = Color(0xFFB7C2DA))
+                                    }
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text("%,d تومان".format(p.price), fontWeight = FontWeight.SemiBold)
+                                        TextButton(enabled = !busy, onClick = {
+                                            scope.launch {
+                                                busy = true
+                                                try {
+                                                    val invoice = api("/subscriptions/purchase", "POST", JSONObject().put("plan", p.id))
+                                                    val url = invoice.optString("payment_url")
+                                                    if (url.startsWith("http")) context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                                                    status = "فاکتور #${invoice.optInt("invoice_id")} ایجاد شد؛ پرداخت را تکمیل کنید."
+                                                } catch (e: Exception) { status = e.message ?: "ایجاد فاکتور ناموفق بود." }
+                                                busy = false
+                                            }
+                                        }) { Text("خرید") }
+                                    }
+                                }
+                            }
                             OutlinedButton(onClick = {
                                 clearToken(); token = null; userId = ""; balance = "—"; lines.clear()
                             }, modifier = Modifier.fillMaxWidth()) { Text("قطع اتصال حساب") }
