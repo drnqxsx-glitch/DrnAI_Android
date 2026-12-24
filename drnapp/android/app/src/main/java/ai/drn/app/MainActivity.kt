@@ -220,7 +220,7 @@ private fun DrnApp(context:Context){
                             invoiceDetails="فاکتور #$invoiceId · ${obj.optInt("amount_toman")} تومان\nاعتبار کیف پول: ${obj.optDouble("wallet_grant")} توکن\n${obj.optString("bank_details")}"
                             notice="فاکتور ساخته شد."
                         }},
-                        onOpenPayment={if(paymentUrl.isNotBlank())context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(paymentUrl)))},
+                        onOpen={if(paymentUrl.isNotBlank())context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(paymentUrl)))},
                         onSubmit={task{withContext(Dispatchers.IO){api.call("/payments/$invoiceId/submit","POST")};notice="پرداخت برای بررسی ثبت شد."}}
                     )
                     "history"->HistoryScreen(chats,busy,{task{refreshChats()}},{id->task{loadChat(id);page="chat"}},{task{val o=withContext(Dispatchers.IO){api.call("/chats","POST")};conversationId=o.optLong("id");messages=emptyList();page="chat"}})
