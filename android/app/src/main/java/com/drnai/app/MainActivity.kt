@@ -123,6 +123,7 @@ private data class DrnPlan(val id: String, val price: Int, val days: Int, val da
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearToken: () -> Unit) {
+    val context = LocalContext.current
     var token by remember { mutableStateOf(getToken()) }
     var pairingCode by remember { mutableStateOf("") }
     var userId by remember { mutableStateOf("") }
