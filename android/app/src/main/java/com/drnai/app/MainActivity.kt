@@ -54,6 +54,20 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 private const val BASE_URL = "http://127.0.0.1:8765"
+
+private fun normalizeDigits(value: String): String {
+    val fa = "۰۱۲۳۴۵۶۷۸۹"
+    val ar = "٠١٢٣٤٥٦٧٨٩"
+    return value.map { ch ->
+        val fi = fa.indexOf(ch)
+        val ai = ar.indexOf(ch)
+        when {
+            fi >= 0 -> ('0'.code + fi).toChar()
+            ai >= 0 -> ('0'.code + ai).toChar()
+            else -> ch
+        }
+    }.joinToString("")
+}
 private val http = OkHttpClient.Builder()
     .connectTimeout(4, TimeUnit.SECONDS)
     .readTimeout(90, TimeUnit.SECONDS)
@@ -86,12 +100,12 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun DrnTheme(content: @Composable () -> Unit) {
-    val bg = Color(0xFF0B1020)
-    val panel = Color(0xFF151D32)
+    val bg = Color(0xFF080F1C)
+    val panel = Color(0xFF121E30)
     MaterialTheme(
         colorScheme = darkColorScheme(
-            primary = Color(0xFF8B7CFF),
-            secondary = Color(0xFF41D6C3),
+            primary = Color(0xFF6D7CFF),
+            secondary = Color(0xFF55E0C5,
             background = bg,
             surface = panel,
             onBackground = Color(0xFFF2F4FF),
@@ -199,7 +213,7 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                 Column {
                     Text("Drn AI", fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                    Text("نسخه 3.7.18", color = Color(0xFF9BA7C4), fontSize = 12.sp)
+                    Text("نسخه 3.7.19  •  هوش مصنوعی اختصاصی", color = Color(0xFF9BA7C4), fontSize = 12.sp)
                 }
                 AssistChip(onClick = {
                     scope.launch { busy = true; try { refresh(); status = "به‌روزرسانی شد." } catch(e: Exception) { status = e.message ?: "خطا" }; busy = false }
@@ -209,11 +223,19 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
             if (token == null) {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(22.dp)) {
                     Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("اتصال به حساب تلگرام", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                        Text("در گفت‌وگوی ربات Drn AI دستور /app_pair را بفرستید و کد ۸ رقمی را اینجا وارد کنید.", color = Color(0xFFB7C2DA))
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Box(Modifier.size(76.dp).clip(RoundedCornerShape(26.dp)).background(Color(0xFF26365A)), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.AutoAwesome, null, tint = Color(0xFF65E6D0), modifier = Modifier.size(38.dp))
+                            }
+                        }
+                        Text("به Drn AI خوش آمدی", modifier = Modifier.fillMaxWidth(), fontSize = 23.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                        Text("یک دستیار هوشمند، با هویت مستقل Drn AI", modifier = Modifier.fillMaxWidth(), color = Color(0xFFB7C2DA), textAlign = TextAlign.Center, fontSize = 13.sp)
+                        HorizontalDivider(color = Color(0xFF293650))
+                        Text("ورود امن با تلگرام", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                        Text("۱. در گفت‌وگوی خصوصی ربات Drn AI دستور /app_pair را بفرست.\n۲. کد ۸ رقمی را اینجا وارد کن.\n۳. اتصال امن به همان حساب تلگرام برقرار می‌شود.", color = Color(0xFFB7C2DA), lineHeight = 22.sp, fontSize = 13.sp)
                         OutlinedTextField(
-                            value = pairingCode, onValueChange = { pairingCode = it.filter(Char::isDigit).take(8) },
-                            label = { Text("کد اتصال ۸ رقمی") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            value = pairingCode, onValueChange = { pairingCode = normalizeDigits(it).filter { ch -> ch in "0123456789" }.take(8) },
+                            label = { Text("کد ۸ رقمی تلگرام") }, supportingText = { Text("اعداد فارسی و انگلیسی پذیرفته می‌شوند") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             modifier = Modifier.fillMaxWidth(), singleLine = true
                         )
                         Button(
@@ -222,15 +244,22 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                                 scope.launch {
                                     busy = true
                                     try {
-                                        val result = api("/v1/auth/pair", "POST", JSONObject().put("code", pairingCode), false)
-                                        val newToken = result.getString("access_token")
+                                        val payload = JSONObject().put("code", pairingCode)
+                                        // Prefer the current Core endpoint; fall back to the legacy local API.
+                                        val result = try {
+                                            api("/auth/telegram-login", "POST", payload, false)
+                                        } catch (_: Exception) {
+                                            api("/v1/auth/pair", "POST", payload, false)
+                                        }
+                                        val newToken = result.optString("access_token").ifBlank { result.optString("token") }
+                                        if (newToken.length < 30) throw IOException("پاسخ سرور معتبر نیست؛ Backend را به‌روزرسانی و دوباره اجرا کنید.")
                                         saveToken(newToken); token = newToken; pairingCode = ""
                                         status = "اتصال با موفقیت انجام شد."
                                     } catch (e: Exception) { status = e.message ?: "خطا در اتصال" }
                                     busy = false
                                 }
                             }, modifier = Modifier.fillMaxWidth()
-                        ) { Text(if (busy) "در حال اتصال..." else "اتصال حساب") }
+                        ) { Text(if (busy) "در حال اتصال..." else "ورود به Drn AI") }
                     }
                 }
             } else {
