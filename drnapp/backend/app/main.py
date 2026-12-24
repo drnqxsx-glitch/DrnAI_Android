@@ -246,9 +246,17 @@ async def chat(req:ChatIn,uid:int=Depends(auth)):
                         rid=core.create_billing_reconciliation(uid,"text",used_model,started,usage,hold,reserved,"Android actual cost unavailable; output withheld",response_id=usage.get("_response_id"))
                         core.wallet_refund(uid,reserved,"text","بازگشت رزرو؛ هزینه واقعی قابل تأیید نبود",refund_key=f"android_unknown:{hold}",hold_id=hold); hold=None
                         raise HTTPException(409,f"هزینه واقعی قابل تأیید نبود؛ رزرو برگشت خورد. بررسی مالی #{rid}.")
-                    if not core.wallet_can_settle(uid,reserved,final): raise HTTPException(402,"هزینه واقعی از موجودی قابل‌پرداخت بیشتر است.")
+                    if not core.wallet_can_settle(uid,reserved,final):
+                        rid=core.create_billing_reconciliation(uid,"text",used_model,started,usage,hold,reserved,
+                            "Android actual charge exceeds reservation and available balance; output withheld",
+                            response_id=usage.get("_response_id"),final_tenths=final)
+                        raise HTTPException(402,f"هزینه واقعی از موجودی قابل‌پرداخت بیشتر است؛ بررسی مالی #{rid}.")
                     ok,short=core.wallet_settle(uid,reserved,final,"text",f"Android settlement {used_model}; {src}; {note}",hold_id=hold)
-                    if not ok: raise HTTPException(409,"تسویه مالی نیازمند بررسی مدیر است.")
+                    if not ok:
+                        rid=core.create_billing_reconciliation(uid,"text",used_model,started,usage,hold,reserved,
+                            f"Android settlement deferred; shortfall={short}; output withheld",
+                            response_id=usage.get("_response_id"),final_tenths=final)
+                        raise HTTPException(409,f"تسویه مالی نیازمند بررسی مدیر است؛ شناسه #{rid}.")
                     hold=None
                     cost=re.search(r"actual_cost_toman=([0-9]+(?:\.[0-9]+)?)",str(note))
                     core.record_paid_ledger(uid,"text",used_model,src,final,note,actual_provider_cost_toman=float(cost.group(1)) if cost else None)
@@ -260,6 +268,8 @@ async def chat(req:ChatIn,uid:int=Depends(auth)):
             answer,usage,used_model,headers,provider=await core.chat_with_failover(provider,msgs,req.model,uid,None,True)
             charged=0
             if plan=="free": core.free_usage_add(uid,"text")
+        if core.subscription_nsfw_locked(uid,"text") and core.nsfw_text_detected(answer or ""):
+            raise HTTPException(400,"خروجی با محدودیت محتوای اشتراک مسدود شد.")
         core.record_usage(uid,provider,used_model,"text",usage,"ok",detail="android_app")
         t=stamp()
         with db() as c:
@@ -291,8 +301,17 @@ async def generate_image(req:ImageIn,uid:int=Depends(auth)):
                 rid=core.create_billing_reconciliation(uid,"image",req.model,started,usage,hold,reserved,"Android image actual cost unavailable; image withheld",response_id=resp)
                 core.wallet_refund(uid,reserved,"image","بازگشت رزرو تصویر؛ هزینه واقعی نامشخص",refund_key=f"android_img_unknown:{hold}",hold_id=hold); hold=None
                 raise HTTPException(409,f"هزینه واقعی تصویر قابل تأیید نبود؛ بررسی مالی #{rid}.")
+            if not core.wallet_can_settle(uid,reserved,final):
+                rid=core.create_billing_reconciliation(uid,"image",req.model,started,usage,hold,reserved,
+                    "Android image actual charge exceeds reservation and available balance; image withheld",
+                    response_id=resp,final_tenths=final,actual_cost_toman=cost,delivered=False)
+                raise HTTPException(402,f"هزینه واقعی تصویر از موجودی قابل‌پرداخت بیشتر است؛ بررسی مالی #{rid}.")
             ok,short=core.wallet_settle(uid,reserved,final,"image",f"Android image settlement {req.model}; {src}; {note}",hold_id=hold)
-            if not ok: raise HTTPException(409,"تسویه تصویر نیازمند بررسی مدیر است.")
+            if not ok:
+                rid=core.create_billing_reconciliation(uid,"image",req.model,started,usage,hold,reserved,
+                    f"Android image settlement deferred; shortfall={short}; image withheld",
+                    response_id=resp,final_tenths=final,actual_cost_toman=cost,delivered=False)
+                raise HTTPException(409,f"تسویه تصویر نیازمند بررسی مدیر است؛ شناسه #{rid}.")
             hold=None
             core.record_paid_ledger(uid,"image",req.model,src,final,note,actual_provider_cost_toman=cost)
             core.record_usage(uid,"kaya",req.model,"image",usage,"ok",detail="android_app")
