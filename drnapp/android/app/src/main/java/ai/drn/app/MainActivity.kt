@@ -100,10 +100,7 @@ private fun DrnApp(context:Context){
     var logged by remember{mutableStateOf(api.token().isNotBlank())}
     var linked by remember{mutableStateOf(false)}
     var page by remember{mutableStateOf("chat")}
-    var phone by remember{mutableStateOf("")}
-    var otp by remember{mutableStateOf("")}
     var pairCode by remember{mutableStateOf("")}
-    var otpSent by remember{mutableStateOf(false)}
     var busy by remember{mutableStateOf(false)}
     var error by remember{mutableStateOf("")}
     var notice by remember{mutableStateOf("")}
@@ -182,19 +179,14 @@ private fun DrnApp(context:Context){
                 onNew={task{val obj=withContext(Dispatchers.IO){api.call("/chats","POST")};conversationId=obj.optLong("id");messages=emptyList();page="chat"}}
             )
             when{
-                !logged->LoginScreen(apiBase,{apiBase=it;api.setBase(it)},phone,{phone=it},otp,{otp=it},otpSent,busy,
-                    onSend={task{
+                !logged->LoginScreen(apiBase,{apiBase=it;api.setBase(it)},pairCode,{pairCode=it.filter(Char::isDigit).take(8)},busy){
+                    task{
                         api.setBase(apiBase)
-                        withContext(Dispatchers.IO){api.call("/auth/request-otp","POST",JSONObject().put("phone",phone),false)}
-                        otpSent=true;notice="کد ورود ارسال شد."
-                    }},
-                    onVerify={task{
-                        val result=withContext(Dispatchers.IO){api.call("/auth/verify-otp","POST",JSONObject().put("phone",phone).put("code",otp),false)}
-                        api.saveToken(result.optString("access_token"));logged=true
-                        refreshMe()
-                        if(linked){refreshModels();refreshChats()}
-                    }}
-                )
+                        val result=withContext(Dispatchers.IO){api.call("/auth/telegram-login","POST",JSONObject().put("code",pairCode),false)}
+                        api.saveToken(result.optString("access_token"));logged=true;linked=true
+                        refreshMe();refreshModels();refreshChats();notice="ورود با حساب تلگرام موفق بود."
+                    }
+                }
                 !linked->PairScreen(pairCode,{pairCode=it.filter(Char::isDigit).take(8)},busy){
                     task{
                         withContext(Dispatchers.IO){api.call("/auth/link-telegram","POST",JSONObject().put("code",pairCode))}
@@ -277,15 +269,15 @@ private fun DrnApp(context:Context){
         if(busy)CircularProgressIndicator(Modifier.size(18.dp),color=Bg,strokeWidth=2.dp)else Text(label,fontWeight=FontWeight.Bold)
     }
 }
-@Composable private fun LoginScreen(base:String,onBase:(String)->Unit,phone:String,onPhone:(String)->Unit,otp:String,onOtp:(String)->Unit,sent:Boolean,busy:Boolean,onSend:()->Unit,onVerify:()->Unit){
+@Composable private fun LoginScreen(base:String,onBase:(String)->Unit,code:String,onCode:(String)->Unit,busy:Boolean,onLogin:()->Unit){
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(22.dp),verticalArrangement=Arrangement.Center){
-        BrandMark();Spacer(Modifier.height(20.dp));Text("ورود به Drn AI",color=InkText,fontSize=25.sp,fontWeight=FontWeight.Bold)
-        Text("یک حساب مشترک برای اپ و ربات تلگرام",color=Muted,fontSize=13.sp,modifier=Modifier.padding(vertical=12.dp))
-        LabelText("آدرس HTTPS سرور API");InputField(base,onBase,"https://your-api-domain.com",KeyboardType.Uri)
-        Spacer(Modifier.height(12.dp));LabelText("شماره تلفن همراه با کد کشور");InputField(phone,onPhone,"+98912...",KeyboardType.Phone)
-        if(sent){Spacer(Modifier.height(12.dp));LabelText("کد تأیید ۶ رقمی");InputField(otp,onOtp,"000000",KeyboardType.Number)}
-        Spacer(Modifier.height(16.dp));PrimaryButton(if(sent)"تأیید و ورود" else "دریافت کد ورود",busy,if(sent)onVerify else onSend)
-        Text("برای استفاده از اشتراک و کیف پول فعلی، پس از ورود حساب تلگرام را با کد یک‌بارمصرف متصل می‌کنید.",color=Muted,fontSize=11.sp,lineHeight=18.sp,modifier=Modifier.padding(top=16.dp))
+        BrandMark();Spacer(Modifier.height(20.dp));Text("ورود با تلگرام",color=InkText,fontSize=25.sp,fontWeight=FontWeight.Bold)
+        Text("بدون شماره تلفن و پیامک؛ ورود مستقیم با حساب ربات Drn AI",color=Muted,fontSize=13.sp,modifier=Modifier.padding(vertical=12.dp))
+        LabelText("آدرس سرور API");InputField(base,onBase,"http://127.0.0.1:8765",KeyboardType.Uri)
+        Spacer(Modifier.height(16.dp))
+        Text("۱. ربات Drn AI را در تلگرام باز کنید.\n۲. دستور /app_pair را ارسال کنید.\n۳. کد ۸ رقمی دریافتی را در کادر زیر وارد کنید.\n\nکد فقط ۵ دقیقه اعتبار دارد و پس از یک‌بار استفاده باطل می‌شود.",color=Muted,fontSize=13.sp,lineHeight=22.sp)
+        Spacer(Modifier.height(16.dp));LabelText("کد ورود ۸ رقمی تلگرام");InputField(code,onCode,"12345678",KeyboardType.Number)
+        Spacer(Modifier.height(16.dp));PrimaryButton("ورود به حساب تلگرام",busy,onLogin,code.length==8)
     }
 }
 @Composable private fun PairScreen(code:String,onCode:(String)->Unit,busy:Boolean,onLink:()->Unit){
