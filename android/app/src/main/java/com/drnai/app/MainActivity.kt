@@ -86,12 +86,12 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun DrnTheme(content: @Composable () -> Unit) {
-    val bg = Color(0xFF0B1020)
-    val panel = Color(0xFF151D32)
+    val bg = Color(0xFF050507)
+    val panel = Color(0xFF121216)
     MaterialTheme(
         colorScheme = darkColorScheme(
-            primary = Color(0xFF8B7CFF),
-            secondary = Color(0xFF41D6C3),
+            primary = Color(0xFF8B45FF),
+            secondary = Color(0xFFB58CFF),
             background = bg,
             surface = panel,
             onBackground = Color(0xFFF2F4FF),
@@ -303,7 +303,7 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                         if (lines.isEmpty()) {
                             item {
                                 Column(Modifier.fillMaxWidth().padding(top = 42.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    Box(Modifier.size(64.dp).clip(RoundedCornerShape(22.dp)).background(Color(0xFF252B4A)), contentAlignment = Alignment.Center) {
+                                    Box(Modifier.size(64.dp).clip(RoundedCornerShape(22.dp)).background(Color(0xFF211431)), contentAlignment = Alignment.Center) {
                                         Icon(Icons.Default.AutoAwesome, null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(32.dp))
                                     }
                                     Text("چه کاری از دستم برمیاد؟", fontSize = 21.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
@@ -320,7 +320,7 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                                 }
                                 Surface(
                                     modifier = Modifier.fillMaxWidth(if (mine) 0.88f else 1f),
-                                    color = if (mine) Color(0xFF28385A) else Color.Transparent,
+                                    color = if (mine) Color(0xFF28183D) else Color.Transparent,
                                     shape = RoundedCornerShape(18.dp),
                                     tonalElevation = if (mine) 1.dp else 0.dp
                                 ) { Text(line.content, Modifier.padding(horizontal = 14.dp, vertical = 12.dp), lineHeight = 23.sp, fontSize = 15.sp) }
