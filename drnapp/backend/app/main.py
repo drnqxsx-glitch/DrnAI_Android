@@ -89,7 +89,7 @@ def health(): return {"ok":True,"version":"1.0.0","core_version":core.BOT_VERSIO
 def telegram_login(req:PairIn):
     """Create an Android session directly from the one-time /app_pair code."""
     code=req.code.strip()
-    if not re.fullmatch(r"\\d{8}",code):
+    if not re.fullmatch(r"\d{8}",code):
         raise HTTPException(400,"کد تلگرام باید ۸ رقم باشد.")
     token=secrets.token_urlsafe(40)
     created=stamp()
