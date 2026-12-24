@@ -144,36 +144,24 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
         }
 
     suspend fun refresh() {
-        val me = api("/me")
+        val me = api("/v1/me")
         userId = me.optString("user_id")
-        val wallet = me.optJSONObject("wallet") ?: JSONObject()
+        val wallet = api("/v1/wallet")
         balance = wallet.optString("balance", "0")
-        val catalog = api("/models").optJSONArray("models") ?: JSONArray()
-        modelId = ""
-        model = "مدلی در دسترس نیست"
-        for (i in 0 until catalog.length()) {
-            val item = catalog.optJSONObject(i) ?: continue
-            if (item.optBoolean("available", false)) {
-                modelId = item.optString("id")
-                model = item.optString("name", modelId)
-                break
-            }
-        }
+        val selected = api("/v1/models")
+        modelId = selected.optString("model_id")
+        model = selected.optString("model_label", modelId).ifBlank { "مدل انتخاب‌شده" }
     }
 
     suspend fun loadConversations() {
-        val result = api("/chats")
-        val rows = result.optJSONArray("items") ?: JSONArray()
+        // API 4.1.33 exposes a single persistent app history, not Telegram chat threads.
         conversations.clear()
-        for (i in 0 until rows.length()) {
-            val item = rows.optJSONObject(i) ?: continue
-            conversations.add(ChatConversation(item.optInt("id"), item.optString("title", "گفت‌وگوی جدید")))
-        }
+        conversations.add(ChatConversation(1, "گفت‌وگوی Drn AI"))
     }
 
     suspend fun loadHistory(conversationId: Int) {
-        val result = api("/chats/$conversationId/messages")
-        val rows = result.optJSONArray("items") ?: JSONArray()
+        val result = api("/v1/history")
+        val rows = result.optJSONArray("messages") ?: JSONArray()
         lines.clear()
         for (i in 0 until rows.length()) {
             val item = rows.optJSONObject(i) ?: continue
@@ -182,9 +170,8 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
     }
 
     suspend fun createConversation() {
-        val result = api("/chats", "POST")
-        val id = result.optInt("id")
-        activeConversationId = id
+        activeConversationId = 1
+        api("/v1/history", "DELETE")
         lines.clear()
         loadConversations()
     }
@@ -232,7 +219,7 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                                 scope.launch {
                                     busy = true
                                     try {
-                                        val result = api("/auth/telegram-login", "POST", JSONObject().put("code", pairingCode), false)
+                                        val result = api("/v1/auth/pair", "POST", JSONObject().put("code", pairingCode), false)
                                         val newToken = result.getString("access_token")
                                         saveToken(newToken); token = newToken; pairingCode = ""
                                         status = "اتصال با موفقیت انجام شد."
@@ -364,10 +351,10 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                                         busy = true
                                         try {
                                             val conversationId = activeConversationId ?: throw IOException("ابتدا گفت‌وگوی جدید بسازید.")
-                                            val result = api("/chat", "POST", JSONObject().put("text", msg).put("model", modelId).put("conversation_id", conversationId))
+                                            val result = api("/v1/chat", "POST", JSONObject().put("message", msg))
                                             lines.add(ChatLine("assistant", result.optString("answer")))
                                             loadConversations()
-                                            balance = (api("/me").optJSONObject("wallet") ?: JSONObject()).optString("balance", balance)
+                                            balance = api("/v1/wallet").optString("balance", balance)
                                         } catch (e: Exception) {
                                             lines.add(ChatLine("assistant", "⚠️ ${e.message ?: "خطا"}"))
                                         }
