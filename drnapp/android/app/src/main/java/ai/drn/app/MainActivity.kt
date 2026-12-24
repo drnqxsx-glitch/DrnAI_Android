@@ -369,7 +369,7 @@ private fun DrnApp(context:Context){
             Column(Modifier.padding(14.dp)){
                 Row(verticalAlignment=Alignment.CenterVertically){Text(p.id.uppercase(),color=Mint,fontWeight=FontWeight.Bold);Spacer(Modifier.weight(1f));Text(if(p.price==0)"رایگان" else "${p.price} تومان",color=InkText,fontWeight=FontWeight.Bold)}
                 Text("${p.textLimit} پیام روزانه · ${p.imageLimit} تصویر · ${p.grant} توکن Drn",color=Muted,fontSize=11.sp,modifier=Modifier.padding(vertical=8.dp))
-                if(p.id!="free")TextButton(onClick={onBuy(p.id),enabled=!busy){Text("خرید اشتراک",color=Mint)}
+                if(p.id!="free")TextButton(onClick={onBuy(p.id)},enabled=!busy){Text("خرید اشتراک",color=Mint)}
             }
         }}
         if(invoice.isNotBlank()){
