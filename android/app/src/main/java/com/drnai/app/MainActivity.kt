@@ -117,6 +117,7 @@ private fun DrnTheme(content: @Composable () -> Unit) {
 
 private data class ChatLine(val role: String, val content: String)
 private data class ChatConversation(val id: Int, val title: String)
+private data class DrnModel(val id: String, val name: String, val tier: String, val available: Boolean, val requiredPlan: String = "")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -126,6 +127,9 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
     var userId by remember { mutableStateOf("") }
     var balance by remember { mutableStateOf("—") }
     var model by remember { mutableStateOf("—") }
+    var selectedModel by remember { mutableStateOf("") }
+    var modelMenu by remember { mutableStateOf(false) }
+    val models = remember { mutableStateListOf<DrnModel>() }
     var chatInput by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("برای شروع، در تلگرام دستور /app_pair را ارسال کنید.") }
     var busy by remember { mutableStateOf(false) }
@@ -157,17 +161,27 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
         }
 
     suspend fun refresh() {
-        val me = api("/v1/me")
+        val me = api("/me")
         userId = me.optString("user_id")
-        val w = api("/v1/wallet")
-        balance = w.optString("balance", "—")
-        val m = api("/v1/models")
-        model = m.optString("model_label", m.optString("model_id", "—"))
+        val wallet = me.optJSONObject("wallet")
+        balance = wallet?.optString("balance", "0") ?: "0"
+        val m = api("/models")
+        val rows = m.optJSONArray("models") ?: JSONArray()
+        models.clear()
+        for (i in 0 until rows.length()) {
+            val item = rows.optJSONObject(i) ?: continue
+            models.add(DrnModel(item.optString("id"), item.optString("name", item.optString("id")),
+                item.optString("tier", "free"), item.optBoolean("available", false), item.optString("required_plan")))
+        }
+        if (selectedModel.isBlank() || models.none { it.id == selectedModel }) {
+            selectedModel = models.firstOrNull { it.available }?.id ?: ""
+        }
+        model = models.firstOrNull { it.id == selectedModel }?.name ?: "مدلی در دسترس نیست"
     }
 
     suspend fun loadConversations() {
-        val result = api("/v1/conversations")
-        val rows = result.optJSONArray("conversations") ?: JSONArray()
+        val result = api("/chats")
+        val rows = result.optJSONArray("items") ?: JSONArray()
         conversations.clear()
         for (i in 0 until rows.length()) {
             val item = rows.optJSONObject(i) ?: continue
@@ -176,8 +190,8 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
     }
 
     suspend fun loadHistory(conversationId: Int) {
-        val result = api("/v1/history?conversation_id=$conversationId")
-        val rows = result.optJSONArray("messages") ?: JSONArray()
+        val result = api("/chats/$conversationId/messages")
+        val rows = result.optJSONArray("items") ?: JSONArray()
         lines.clear()
         for (i in 0 until rows.length()) {
             val item = rows.optJSONObject(i) ?: continue
@@ -186,7 +200,7 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
     }
 
     suspend fun createConversation() {
-        val result = api("/v1/conversations", "POST", JSONObject())
+        val result = api("/chats", "POST", JSONObject())
         val id = result.optInt("id")
         activeConversationId = id
         lines.clear()
@@ -213,7 +227,7 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                 Column {
                     Text("Drn AI", fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                    Text("نسخه 3.7.19  •  هوش مصنوعی اختصاصی", color = Color(0xFF9BA7C4), fontSize = 12.sp)
+                    Text("نسخه اپ 3.7.20 • هسته 4.1.33", color = Color(0xFF9BA7C4), fontSize = 12.sp)
                 }
                 AssistChip(onClick = {
                     scope.launch { busy = true; try { refresh(); status = "به‌روزرسانی شد." } catch(e: Exception) { status = e.message ?: "خطا" }; busy = false }
@@ -283,7 +297,22 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    AssistChip(onClick = { tab = "chat" }, label = { Text(model, maxLines = 1) }, leadingIcon = { Icon(Icons.Default.AutoAwesome, null) })
+                    Box {
+                        AssistChip(onClick = { modelMenu = true }, label = { Text(model, maxLines = 1) }, leadingIcon = { Icon(Icons.Default.AutoAwesome, null) })
+                        DropdownMenu(expanded = modelMenu, onDismissRequest = { modelMenu = false }) {
+                            models.forEach { item ->
+                                DropdownMenuItem(
+                                    text = { Column {
+                                        Text(item.name)
+                                        Text(if (item.tier == "paid") "پولی • ${if (item.available) "قابل استفاده" else "نیازمند ${item.requiredPlan.uppercase()}"}" else "رایگان",
+                                            fontSize = 10.sp, color = Color(0xFF9BA7C4))
+                                    } },
+                                    enabled = item.available,
+                                    onClick = { selectedModel = item.id; model = item.name; modelMenu = false }
+                                )
+                            }
+                        }
+                    }
                     AssistChip(onClick = { tab = "wallet" }, label = { Text("$balance توکن") }, leadingIcon = { Icon(Icons.Default.AccountBalanceWallet, null) })
                 }
                 if (tab == "chat" && conversations.isNotEmpty()) {
@@ -383,10 +412,13 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                                         busy = true
                                         try {
                                             val conversationId = activeConversationId ?: throw IOException("ابتدا گفت‌وگوی جدید بسازید.")
-                                            val result = api("/v1/chat", "POST", JSONObject().put("message", msg).put("conversation_id", conversationId))
+                                            val result = api("/chat", "POST", JSONObject()
+                                            .put("text", msg).put("model", selectedModel)
+                                            .put("conversation_id", conversationId)
+                                            .put("thinking", false).put("web_search", false).put("deep_research", false))
                                             lines.add(ChatLine("assistant", result.optString("answer")))
                                             loadConversations()
-                                            balance = api("/v1/wallet").optString("balance", balance)
+                                            balance = api("/me").optJSONObject("wallet")?.optString("balance", balance) ?: balance
                                         } catch (e: Exception) {
                                             lines.add(ChatLine("assistant", "⚠️ ${e.message ?: "خطا"}"))
                                         }
@@ -419,8 +451,7 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                 TextButton(onClick = {
                     scope.launch {
                         try {
-                            val s = api("/v1/support")
-                            status = s.optString("message")
+                            status = "برای پشتیبانی به @Drnqx در تلگرام پیام بدهید."
                         } catch (e: Exception) { status = e.message ?: "پشتیبانی در دسترس نیست." }
                     }
                 }) { Icon(Icons.Default.SupportAgent, null); Spacer(Modifier.width(6.dp)); Text("پشتیبانی @Drnqx") }
