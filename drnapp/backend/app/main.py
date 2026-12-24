@@ -85,6 +85,32 @@ def startup():
     core.init_db(); core.init_lang_db(); core.init_admin_db(); init_schema()
 @app.get("/health")
 def health(): return {"ok":True,"version":"1.0.0","core_version":core.BOT_VERSION}
+@app.post("/auth/telegram-login")
+def telegram_login(req:PairIn):
+    """Create an Android session directly from the one-time /app_pair code."""
+    code=req.code.strip()
+    if not re.fullmatch(r"\\d{8}",code):
+        raise HTTPException(400,"کد تلگرام باید ۸ رقم باشد.")
+    token=secrets.token_urlsafe(40)
+    created=stamp()
+    code_hash=digest(code)
+    with db() as c:
+        row=c.execute("SELECT user_id,expires_at FROM app_pair_codes WHERE code_hash=?",(code_hash,)).fetchone()
+        if not row:
+            raise HTTPException(400,"کد ورود معتبر نیست یا قبلاً استفاده شده؛ در ربات /app_pair را دوباره اجرا کنید.")
+        try:
+            expires=datetime.fromisoformat(row["expires_at"])
+        except (TypeError,ValueError):
+            expires=now()-timedelta(seconds=1)
+        if expires<now():
+            c.execute("DELETE FROM app_pair_codes WHERE code_hash=?",(code_hash,))
+            raise HTTPException(400,"کد ورود منقضی شده؛ در ربات /app_pair را دوباره اجرا کنید.")
+        telegram_id=int(row["user_id"])
+        c.execute("DELETE FROM app_pair_codes WHERE user_id=?",(telegram_id,))
+        c.execute("INSERT INTO app_sessions(token_hash,user_id,created_at,last_used_at) VALUES(?,?,?,?)",
+                  (digest(token),telegram_id,created,created))
+    return {"ok":True,"access_token":token,"token_type":"Bearer","user_id":telegram_id,"telegram_linked":True}
+
 @app.post("/auth/request-otp")
 async def request_otp(req:PhoneIn):
     phone=normalize_phone(req.phone); code=f"{secrets.randbelow(1000000):06d}"; exp=(now()+timedelta(seconds=OTP_TTL)).isoformat()
