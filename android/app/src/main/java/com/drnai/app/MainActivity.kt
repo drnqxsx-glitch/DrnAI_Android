@@ -144,36 +144,24 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
         }
 
     suspend fun refresh() {
-        val me = api("/me")
+        val me = api("/v1/me")
         userId = me.optString("user_id")
-        val wallet = me.optJSONObject("wallet") ?: JSONObject()
+        val wallet = api("/v1/wallet")
         balance = wallet.optString("balance", "0")
-        val catalog = api("/models").optJSONArray("models") ?: JSONArray()
-        modelId = ""
-        model = "مدلی در دسترس نیست"
-        for (i in 0 until catalog.length()) {
-            val item = catalog.optJSONObject(i) ?: continue
-            if (item.optBoolean("available", false)) {
-                modelId = item.optString("id")
-                model = item.optString("name", modelId)
-                break
-            }
-        }
+        val selected = api("/v1/models")
+        modelId = selected.optString("model_id")
+        model = selected.optString("model_label", modelId).ifBlank { "مدل انتخاب‌شده" }
     }
 
     suspend fun loadConversations() {
-        val result = api("/chats")
-        val rows = result.optJSONArray("items") ?: JSONArray()
+        // API 4.1.33 exposes a single persistent app history, not Telegram chat threads.
         conversations.clear()
-        for (i in 0 until rows.length()) {
-            val item = rows.optJSONObject(i) ?: continue
-            conversations.add(ChatConversation(item.optInt("id"), item.optString("title", "گفت‌وگوی جدید")))
-        }
+        conversations.add(ChatConversation(1, "گفت‌وگوی Drn AI"))
     }
 
     suspend fun loadHistory(conversationId: Int) {
-        val result = api("/chats/$conversationId/messages")
-        val rows = result.optJSONArray("items") ?: JSONArray()
+        val result = api("/v1/history")
+        val rows = result.optJSONArray("messages") ?: JSONArray()
         lines.clear()
         for (i in 0 until rows.length()) {
             val item = rows.optJSONObject(i) ?: continue
@@ -182,9 +170,8 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
     }
 
     suspend fun createConversation() {
-        val result = api("/chats", "POST")
-        val id = result.optInt("id")
-        activeConversationId = id
+        // The current 4.1.33 API has a single app history; never erase it when starting a new view.
+        activeConversationId = 1
         lines.clear()
         loadConversations()
     }
@@ -232,7 +219,7 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                                 scope.launch {
                                     busy = true
                                     try {
-                                        val result = api("/auth/telegram-login", "POST", JSONObject().put("code", pairingCode), false)
+                                        val result = api("/v1/auth/pair", "POST", JSONObject().put("code", pairingCode), false)
                                         val newToken = result.getString("access_token")
                                         saveToken(newToken); token = newToken; pairingCode = ""
                                         status = "اتصال با موفقیت انجام شد."
@@ -288,9 +275,15 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                     }
                 }
                 Spacer(Modifier.height(12.dp))
-                TabRow(selectedTabIndex = if (tab == "chat") 0 else 1, containerColor = Color.Transparent) {
-                    Tab(selected = tab == "chat", onClick = { tab = "chat" }, text = { Text("گفت‌وگو") }, icon = { Icon(Icons.Default.Chat, null) })
-                    Tab(selected = tab == "wallet", onClick = { tab = "wallet" }, text = { Text("کیف پول") }, icon = { Icon(Icons.Default.AccountBalanceWallet, null) })
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp), contentPadding = PaddingValues(vertical = 5.dp)) {
+                    val sections = listOf("chat" to "گفت‌وگو", "tools" to "ابزارها", "history" to "تاریخچه", "wallet" to "کیف پول", "settings" to "تنظیمات", "account" to "حساب")
+                    items(sections) { section ->
+                        FilterChip(
+                            selected = tab == section.first,
+                            onClick = { tab = section.first },
+                            label = { Text(section.second) }
+                        )
+                    }
                 }
                 Spacer(Modifier.height(10.dp))
                 if (tab == "chat") {
@@ -364,10 +357,10 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                                         busy = true
                                         try {
                                             val conversationId = activeConversationId ?: throw IOException("ابتدا گفت‌وگوی جدید بسازید.")
-                                            val result = api("/chat", "POST", JSONObject().put("text", msg).put("model", modelId).put("conversation_id", conversationId))
+                                            val result = api("/v1/chat", "POST", JSONObject().put("message", msg))
                                             lines.add(ChatLine("assistant", result.optString("answer")))
                                             loadConversations()
-                                            balance = (api("/me").optJSONObject("wallet") ?: JSONObject()).optString("balance", balance)
+                                            balance = api("/v1/wallet").optString("balance", balance)
                                         } catch (e: Exception) {
                                             lines.add(ChatLine("assistant", "⚠️ ${e.message ?: "خطا"}"))
                                         }
@@ -378,18 +371,59 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                             ) { Icon(Icons.Default.Send, "ارسال", tint = Color.White) }
                         }
                     }
-                } else {
+                } else if (tab == "wallet") {
                     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(20.dp)) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("کیف پول Drn AI", fontSize = 20.sp, fontWeight = FontWeight.Bold)
                             Text("موجودی: $balance توکن")
-                            Text("خرید و مصرف توکن‌ها از همان حساب متصل به ربات تلگرام مدیریت می‌شود.", color = Color(0xFFB7C2DA))
+                            Text("کیف پول به حساب مشترک ربات تلگرام متصل است.", color = Color(0xFFB7C2DA))
                             Button(onClick = {
                                 scope.launch { busy = true; try { refresh(); status = "کیف پول به‌روزرسانی شد." } catch(e: Exception) { status = e.message ?: "خطا" }; busy = false }
                             }, modifier = Modifier.fillMaxWidth()) { Text("به‌روزرسانی موجودی") }
+                        }
+                    }
+                } else if (tab == "history") {
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(20.dp)) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("تاریخچه گفتگو", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                            Text("پیام‌های ذخیره‌شده این دستگاه و حساب متصل", color = Color(0xFFB7C2DA))
+                            Text("تعداد پیام‌ها: ${lines.size}")
+                            OutlinedButton(onClick = {
+                                scope.launch { busy = true; try { api("/v1/history", "DELETE"); lines.clear(); status = "تاریخچه پاک شد." } catch(e: Exception) { status = e.message ?: "خطا" }; busy = false }
+                            }, modifier = Modifier.fillMaxWidth()) { Text("پاک‌کردن تاریخچه") }
+                            Button(onClick = { tab = "chat"; scope.launch { activeConversationId = 1; try { loadHistory(1) } catch(e: Exception) { status = e.message ?: "خطا" } } }, modifier = Modifier.fillMaxWidth()) { Text("بازگشت به گفتگو") }
+                        }
+                    }
+                } else if (tab == "tools") {
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(20.dp)) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("ابزارهای هوش مصنوعی", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                            Text("این ابزارها در رابط کاربری برنامه در نظر گرفته شده‌اند؛ برای فعال‌سازی واقعی باید API متناظر به هسته 4.1.33 اضافه و آزمایش شود.", color = Color(0xFFB7C2DA))
+                            listOf("تولید تصویر", "تحلیل تصویر و بینایی", "ارسال و تحلیل فایل", "جست‌وجوی وب", "گفت‌وگوی صوتی", "تبدیل گفتار به متن").forEach { feature ->
+                                OutlinedButton(onClick = { status = "$feature هنوز در API اپلیکیشن فعال نشده است." }, enabled = false, modifier = Modifier.fillMaxWidth()) { Text("$feature · به‌زودی") }
+                            }
+                        }
+                    }
+                } else if (tab == "settings") {
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(20.dp)) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("تنظیمات", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                            Text("زبان رابط: فارسی", color = Color(0xFFB7C2DA))
+                            Text("چیدمان: راست‌چین (RTL)", color = Color(0xFFB7C2DA))
+                            Text("ظاهر: تیره", color = Color(0xFFB7C2DA))
+                            Text("تنظیمات پیشرفته، حافظه، صدا و اعلان‌ها تا زمان پیاده‌سازی API مربوطه غیرفعال هستند.", color = Color(0xFFB7C2DA))
+                        }
+                    }
+                } else {
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(20.dp)) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("حساب کاربری", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                            Text("شناسه تلگرام: $userId")
+                            Text("موجودی: $balance توکن")
+                            Text("پشتیبانی: @Drnqx", color = Color(0xFFB7C2DA))
                             OutlinedButton(onClick = {
                                 clearToken(); token = null; userId = ""; balance = "—"; lines.clear()
-                            }, modifier = Modifier.fillMaxWidth()) { Text("قطع اتصال حساب") }
+                            }, modifier = Modifier.fillMaxWidth()) { Text("خروج از حساب") }
                         }
                     }
                 }
