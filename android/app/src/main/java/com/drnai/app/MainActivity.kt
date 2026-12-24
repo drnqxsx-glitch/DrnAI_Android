@@ -170,8 +170,8 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
     }
 
     suspend fun createConversation() {
+        // The current 4.1.33 API has a single app history; never erase it when starting a new view.
         activeConversationId = 1
-        api("/v1/history", "DELETE")
         lines.clear()
         loadConversations()
     }
