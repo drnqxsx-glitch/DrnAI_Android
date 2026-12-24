@@ -10,8 +10,8 @@ android {
         applicationId = "com.drnai.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 378
-        versionName = "3.7.18"
+        versionCode = 379
+        versionName = "3.7.20"
     }
     buildFeatures { compose = true }
     compileOptions {
