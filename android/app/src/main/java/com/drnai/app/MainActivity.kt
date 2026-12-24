@@ -130,6 +130,9 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
     var model by remember { mutableStateOf("—") }
     var selectedModel by remember { mutableStateOf("") }
     var modelMenu by remember { mutableStateOf(false) }
+    var thinking by remember { mutableStateOf(false) }
+    var webSearch by remember { mutableStateOf(false) }
+    var deepResearch by remember { mutableStateOf(false) }
     val models = remember { mutableStateListOf<DrnModel>() }
     val plans = remember { mutableStateListOf<DrnPlan>() }
     var chatInput by remember { mutableStateOf("") }
@@ -269,12 +272,7 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                                     busy = true
                                     try {
                                         val payload = JSONObject().put("code", pairingCode)
-                                        // Prefer the current Core endpoint; fall back to the legacy local API.
-                                        val result = try {
-                                            api("/auth/telegram-login", "POST", payload, false)
-                                        } catch (_: Exception) {
-                                            api("/v1/auth/pair", "POST", payload, false)
-                                        }
+                                        val result = api("/auth/telegram-login", "POST", payload, false)
                                         val newToken = result.optString("access_token").ifBlank { result.optString("token") }
                                         if (newToken.length < 30) throw IOException("پاسخ سرور معتبر نیست؛ Backend را به‌روزرسانی و دوباره اجرا کنید.")
                                         saveToken(newToken); token = newToken; pairingCode = ""
@@ -324,6 +322,11 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                         }
                     }
                     AssistChip(onClick = { tab = "wallet" }, label = { Text("$balance توکن") }, leadingIcon = { Icon(Icons.Default.AccountBalanceWallet, null) })
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    FilterChip(selected = thinking, onClick = { thinking = !thinking }, label = { Text("تفکر پیشرفته") })
+                    FilterChip(selected = webSearch, onClick = { webSearch = !webSearch; if (webSearch) deepResearch = false }, label = { Text("وب‌سرچ") })
+                    FilterChip(selected = deepResearch, onClick = { deepResearch = !deepResearch; if (deepResearch) webSearch = false }, label = { Text("تحقیق عمیق") })
                 }
                 if (tab == "chat" && conversations.isNotEmpty()) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(vertical = 4.dp)) {
@@ -425,7 +428,7 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                                             val result = api("/chat", "POST", JSONObject()
                                             .put("text", msg).put("model", selectedModel)
                                             .put("conversation_id", conversationId)
-                                            .put("thinking", false).put("web_search", false).put("deep_research", false))
+                                            .put("thinking", thinking).put("web_search", webSearch).put("deep_research", deepResearch))
                                             lines.add(ChatLine("assistant", result.optString("answer")))
                                             loadConversations()
                                             balance = api("/me").optJSONObject("wallet")?.optString("balance", balance) ?: balance
