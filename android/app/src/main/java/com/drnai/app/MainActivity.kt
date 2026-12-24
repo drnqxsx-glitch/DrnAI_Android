@@ -105,7 +105,7 @@ private fun DrnTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = darkColorScheme(
             primary = Color(0xFF6D7CFF),
-            secondary = Color(0xFF55E0C5,
+            secondary = Color(0xFF55E0C5),
             background = bg,
             surface = panel,
             onBackground = Color(0xFFF2F4FF),
