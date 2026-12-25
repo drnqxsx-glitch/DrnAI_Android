@@ -1,8 +1,8 @@
-name: Drn AI Android 3.8.4
+name: Drn AI Android 3.8.5
 
 on:
   push:
-    branches: ["android-app-v1", "upgrade/drn-ai-3.8.0", "upgrade/drn-ai-3.8.1-ui", "upgrade/drn-ai-3.8.2-ui", "upgrade/drn-ai-3.8.4-rtl-files"]
+    branches: ["android-app-v1", "upgrade/drn-ai-3.8.0", "upgrade/drn-ai-3.8.1-ui", "upgrade/drn-ai-3.8.2-ui", "upgrade/drn-ai-3.8.4-rtl-files", "upgrade/drn-ai-3.8.5-wallet-history-settings"]
     tags: ["v*.*.*"]
   workflow_dispatch:
 
@@ -25,7 +25,7 @@ jobs:
         env:
           PYTHONPATH: drnapp/backend
           ADMIN_ID: "1"
-        run: python -c "from app.main import app; paths={r.path for r in app.routes}; assert '/files' in paths and '/files/{attachment_id}' in paths and '/chats/{cid}/files' in paths and '/chat' in paths; print('API import and upload routes OK')"
+        run: python -c "from app.main import app; paths={r.path for r in app.routes}; assert '/files' in paths and '/files/{attachment_id}' in paths and '/chats/{cid}/files' in paths and '/chat' in paths and '/wallet' in paths and '/settings' in paths; print('API import, uploads, wallet and settings routes OK')"
 
   build-apk:
     runs-on: ubuntu-latest
@@ -49,7 +49,7 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: DrnAI-Android-3.8.4-debug
+          name: DrnAI-Android-3.8.5-debug
           path: drnapp/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
