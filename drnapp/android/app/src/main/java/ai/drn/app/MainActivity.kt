@@ -290,6 +290,202 @@ private fun DrnApp(context:Context){
     }
 }
 
+@Composable
+private fun DrnDrawerContent(
+    page:String,
+    chats:List<JSONObject>,
+    onNavigate:(String)->Unit,
+    onSelectChat:(Long)->Unit,
+    onNew:()->Unit
+){
+    Column(Modifier.fillMaxSize().background(Panel).padding(horizontal=14.dp, vertical=18.dp)){
+        Row(verticalAlignment=Alignment.CenterVertically,modifier=Modifier.padding(bottom=18.dp)){
+            Box(Modifier.size(42.dp).clip(RoundedCornerShape(13.dp)).background(Brush.linearGradient(listOf(Mint,Color(0xFF168F8A)))),contentAlignment=Alignment.Center){
+                Text("D",color=Bg,fontSize=27.sp,fontWeight=FontWeight.Black)
+            }
+            Spacer(Modifier.width(11.dp))
+            Column {
+                Text("DRN AI",color=InkText,fontWeight=FontWeight.ExtraBold,letterSpacing=1.8.sp,fontSize=17.sp)
+                Text("MIDNIGHT EDITION",color=Muted,fontSize=9.sp,letterSpacing=1.1.sp)
+            }
+        }
+        Button(onClick=onNew,modifier=Modifier.fillMaxWidth().height(48.dp),shape=RoundedCornerShape(14.dp),
+            colors=ButtonDefaults.buttonColors(containerColor=Mint,contentColor=Bg)){
+            Icon(Icons.Default.Add,null)
+            Spacer(Modifier.width(8.dp))
+            Text("گفتگوی جدید",fontWeight=FontWeight.Bold)
+        }
+        Spacer(Modifier.height(12.dp))
+        NavigationDrawerItem(
+            label={Text("گفتگو",fontSize=14.sp)},
+            selected=page=="chat",
+            onClick={onNavigate("chat")},
+            icon={Icon(Icons.Default.Chat,null)},
+            colors=NavigationDrawerItemDefaults.colors(
+                selectedContainerColor=Mint.copy(alpha=.14f),
+                selectedIconColor=Mint,
+                selectedTextColor=InkText,
+                unselectedIconColor=Muted,
+                unselectedTextColor=InkText
+            )
+        )
+        NavigationDrawerItem(
+            label={Text("تاریخچه گفتگوها",fontSize=14.sp)},
+            selected=page=="history",
+            onClick={onNavigate("history")},
+            icon={Icon(Icons.Default.History,null)},
+            colors=NavigationDrawerItemDefaults.colors(
+                selectedContainerColor=Mint.copy(alpha=.14f),
+                selectedIconColor=Mint,
+                selectedTextColor=InkText,
+                unselectedIconColor=Muted,
+                unselectedTextColor=InkText
+            )
+        )
+        NavigationDrawerItem(
+            label={Text("استودیو تصویر",fontSize=14.sp)},
+            selected=page=="image",
+            onClick={onNavigate("image")},
+            icon={Icon(Icons.Default.Image,null)},
+            colors=NavigationDrawerItemDefaults.colors(
+                selectedContainerColor=Mint.copy(alpha=.14f),
+                selectedIconColor=Mint,
+                selectedTextColor=InkText,
+                unselectedIconColor=Muted,
+                unselectedTextColor=InkText
+            )
+        )
+        Spacer(Modifier.height(16.dp))
+        Text("گفتگوهای اخیر",color=Muted,fontSize=11.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.padding(horizontal=12.dp,vertical=5.dp))
+        if(chats.isEmpty()){
+            Text("هنوز گفتگویی ثبت نشده است.",color=Muted,fontSize=12.sp,modifier=Modifier.padding(horizontal=12.dp,vertical=8.dp))
+        }else{
+            chats.take(7).forEach { chat ->
+                TextButton(onClick={onSelectChat(chat.optLong("id"))},modifier=Modifier.fillMaxWidth(),contentPadding=PaddingValues(horizontal=12.dp,vertical=5.dp)){
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                        Icon(Icons.Default.ChatBubbleOutline,null,tint=Muted,modifier=Modifier.size(17.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Text(chat.optString("title").ifBlank{"گفتگوی بدون عنوان"},color=InkText,fontSize=12.sp,maxLines=1,modifier=Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        HorizontalDivider(color=Hairline)
+        NavigationDrawerItem(
+            label={Text("حساب کاربری",fontSize=14.sp)},
+            selected=page=="account"||page=="plans",
+            onClick={onNavigate("account")},
+            icon={Icon(Icons.Default.AccountCircle,null)},
+            colors=NavigationDrawerItemDefaults.colors(
+                selectedContainerColor=Mint.copy(alpha=.14f),
+                selectedIconColor=Mint,
+                selectedTextColor=InkText,
+                unselectedIconColor=Muted,
+                unselectedTextColor=InkText
+            )
+        )
+        NavigationDrawerItem(
+            label={Text("تنظیمات",fontSize=14.sp)},
+            selected=page=="settings"||page=="appearance"||page=="connection",
+            onClick={onNavigate("settings")},
+            icon={Icon(Icons.Default.Settings,null)},
+            colors=NavigationDrawerItemDefaults.colors(
+                selectedContainerColor=Mint.copy(alpha=.14f),
+                selectedIconColor=Mint,
+                selectedTextColor=InkText,
+                unselectedIconColor=Muted,
+                unselectedTextColor=InkText
+            )
+        )
+        Text("Drn AI · 3.8.1",color=Muted,fontSize=10.sp,modifier=Modifier.align(Alignment.CenterHorizontally).padding(top=8.dp))
+    }
+}
+
+@Composable
+private fun SettingsHubScreen(onAppearance:()->Unit,onConnection:()->Unit,onBack:()->Unit){
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp)){
+        Row(verticalAlignment=Alignment.CenterVertically){
+            IconButton(onClick=onBack){Icon(Icons.Default.ArrowBack,null,tint=InkText)}
+            Text("تنظیمات",color=InkText,fontSize=23.sp,fontWeight=FontWeight.Bold)
+        }
+        Text("شخصی‌سازی و مدیریت برنامه",color=Muted,fontSize=12.sp,modifier=Modifier.padding(start=8.dp,bottom=16.dp))
+        Surface(Modifier.fillMaxWidth().clickable(onClick=onAppearance),color=Panel,shape=RoundedCornerShape(16.dp),border=BorderStroke(1.dp,Hairline)){
+            Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically){
+                Icon(Icons.Default.Palette,null,tint=Mint,modifier=Modifier.size(24.dp))
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)){
+                    Text("ظاهر و شخصی‌سازی",color=InkText,fontWeight=FontWeight.SemiBold)
+                    Text("تم Midnight، رنگ Teal و تراکم متعادل",color=Muted,fontSize=11.sp)
+                }
+                Icon(Icons.Default.ChevronRight,null,tint=Muted)
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Surface(Modifier.fillMaxWidth().clickable(onClick=onConnection),color=Panel,shape=RoundedCornerShape(16.dp),border=BorderStroke(1.dp,Hairline)){
+            Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically){
+                Icon(Icons.Default.Wifi,null,tint=Mint,modifier=Modifier.size(24.dp))
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)){
+                    Text("اتصال و شبکه",color=InkText,fontWeight=FontWeight.SemiBold)
+                    Text("آدرس سرور و آزمایش اتصال",color=Muted,fontSize=11.sp)
+                }
+                Icon(Icons.Default.ChevronRight,null,tint=Muted)
+            }
+        }
+        Spacer(Modifier.height(18.dp))
+        Text("نسخه برنامه",color=Muted,fontSize=11.sp)
+        Text("Drn AI Android 3.8.1",color=InkText,fontSize=14.sp,modifier=Modifier.padding(top=5.dp))
+    }
+}
+
+@Composable
+private fun AppearanceScreen(onBack:()->Unit){
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp)){
+        Row(verticalAlignment=Alignment.CenterVertically){
+            IconButton(onClick=onBack){Icon(Icons.Default.ArrowBack,null,tint=InkText)}
+            Text("ظاهر و شخصی‌سازی",color=InkText,fontSize=21.sp,fontWeight=FontWeight.Bold)
+        }
+        Text("تم انتخاب‌شده برای Drn AI",color=Muted,fontSize=12.sp,modifier=Modifier.padding(start=8.dp,bottom=14.dp))
+        Surface(Modifier.fillMaxWidth(),color=Color(0xFF151F30),shape=RoundedCornerShape(18.dp),border=BorderStroke(1.dp,Mint.copy(alpha=.55f))){
+            Column(Modifier.padding(16.dp)){
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    Box(Modifier.size(12.dp).clip(CircleShape).background(Mint))
+                    Spacer(Modifier.width(9.dp))
+                    Text("Midnight",color=Color(0xFFF3F7FA),fontWeight=FontWeight.Bold,fontSize=16.sp)
+                    Spacer(Modifier.weight(1f))
+                    Text("فعال",color=Mint,fontSize=11.sp,fontWeight=FontWeight.Bold)
+                }
+                Spacer(Modifier.height(14.dp))
+                Row(horizontalArrangement=Arrangement.spacedBy(7.dp)){
+                    listOf(Color(0xFF0B1220),Color(0xFF111C2B),Color(0xFF182638),Color(0xFF2DD4BF)).forEach { swatch ->
+                        Box(Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(8.dp)).background(swatch))
+                    }
+                }
+                Text("سرمه‌ای عمیق با سطوح لایه‌ای و تأکید فیروزه‌ای",color=Color(0xFFA7B6C8),fontSize=11.sp,modifier=Modifier.padding(top=10.dp))
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Text("رنگ تأکیدی",color=InkText,fontWeight=FontWeight.SemiBold)
+        Row(Modifier.fillMaxWidth().padding(top=10.dp),verticalAlignment=Alignment.CenterVertically){
+            Box(Modifier.size(28.dp).clip(CircleShape).background(Mint))
+            Spacer(Modifier.width(10.dp))
+            Text("Teal · #2DD4BF",color=InkText,fontSize=13.sp)
+            Spacer(Modifier.weight(1f))
+            Icon(Icons.Default.CheckCircle,null,tint=Mint)
+        }
+        Spacer(Modifier.height(20.dp))
+        Text("تراکم رابط",color=InkText,fontWeight=FontWeight.SemiBold)
+        Surface(Modifier.fillMaxWidth().padding(top=9.dp),color=Panel,shape=RoundedCornerShape(14.dp)){
+            Column(Modifier.padding(14.dp)){
+                Text("Balanced",color=Mint,fontWeight=FontWeight.Bold)
+                Text("فاصله‌گذاری متعادل، متن خوانا و دسترسی راحت به کنترل‌ها.",color=Muted,fontSize=12.sp,modifier=Modifier.padding(top=4.dp))
+            }
+        }
+        Text("این نسخه از تم Midnight، رنگ Teal و تراکم Balanced استفاده می‌کند. گزینه‌های تم دیگر تا زمان تکمیل و تست، نمایش داده نمی‌شوند.",color=Muted,fontSize=11.sp,lineHeight=18.sp,modifier=Modifier.padding(top=16.dp))
+    }
+}
+
 @Composable private fun Header(show:Boolean,onMenu:()->Unit,onNew:()->Unit){
     Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=7.dp),verticalAlignment=Alignment.CenterVertically){
         IconButton(onClick=onMenu,enabled=show){Icon(Icons.Default.Menu,null,tint=InkText)}
