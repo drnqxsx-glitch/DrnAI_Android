@@ -19,7 +19,10 @@ class PreferencesIn(BaseModel):
 @router.on_event('startup')
 def migrate_chat_metadata():
     with db() as c:
-        c.execute('''CREATE TABLE IF NOT EXISTS app_user_preferences(user_id INTEGER PRIMARY KEY,custom_instructions TEXT NOT NULL DEFAULT '',response_style TEXT NOT NULL DEFAULT 'balanced',response_language TEXT NOT NULL DEFAULT 'auto',updated_at TEXT NOT NULL)''')
+        c.execute('''CREATE TABLE IF NOT EXISTS app_user_preferences(user_id INTEGER PRIMARY KEY,custom_instructions TEXT NOT NULL DEFAULT '',response_style TEXT NOT NULL DEFAULT 'balanced',response_language TEXT NOT NULL DEFAULT 'auto',voice_language TEXT NOT NULL DEFAULT 'fa-IR',default_web_search INTEGER NOT NULL DEFAULT 0,default_deep_research INTEGER NOT NULL DEFAULT 0,default_thinking INTEGER NOT NULL DEFAULT 0,updated_at TEXT NOT NULL)''')
+        pref_cols = {r[1] for r in c.execute('PRAGMA table_info(app_user_preferences)')}
+        for name, definition in [('voice_language', "TEXT NOT NULL DEFAULT 'fa-IR'"), ('default_web_search', 'INTEGER NOT NULL DEFAULT 0'), ('default_deep_research', 'INTEGER NOT NULL DEFAULT 0'), ('default_thinking', 'INTEGER NOT NULL DEFAULT 0')]:
+            if name not in pref_cols: c.execute('ALTER TABLE app_user_preferences ADD COLUMN ' + name + ' ' + definition)
         cols = {r[1] for r in c.execute('PRAGMA table_info(app_conversations)')}
         if 'pinned' not in cols:
             c.execute('ALTER TABLE app_conversations ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0')
@@ -110,18 +113,18 @@ def wallet_summary(limit: int = 100, uid: int = Depends(auth)):
 @router.get('/settings')
 def get_preferences(uid: int = Depends(auth)):
     with db() as c:
-        row = c.execute('SELECT custom_instructions,response_style,response_language FROM app_user_preferences WHERE user_id=?', (uid,)).fetchone()
-    return dict(row) if row else {'custom_instructions':'','response_style':'balanced','response_language':'auto'}
+        row = c.execute('SELECT custom_instructions,response_style,response_language,voice_language,default_web_search,default_deep_research,default_thinking FROM app_user_preferences WHERE user_id=?', (uid,)).fetchone()
+    return dict(row) if row else {'custom_instructions':'','response_style':'balanced','response_language':'auto','voice_language':'fa-IR','default_web_search':0,'default_deep_research':0,'default_thinking':0}
 
 @router.put('/settings')
 def save_preferences(req: PreferencesIn, uid: int = Depends(auth)):
-    if req.response_style not in {'balanced','concise','detailed','professional','creative'} or req.response_language not in {'auto','fa','en'}:
+    if req.response_style not in {'balanced','concise','detailed','professional','creative'} or req.response_language not in {'auto','fa','en'} or req.voice_language not in {'fa-IR','en-US'}:
         raise HTTPException(400, 'تنظیمات پاسخ نامعتبر است.')
     with db() as c:
-        c.execute('''INSERT INTO app_user_preferences(user_id,custom_instructions,response_style,response_language,updated_at) VALUES(?,?,?,?,?)
-            ON CONFLICT(user_id) DO UPDATE SET custom_instructions=excluded.custom_instructions,response_style=excluded.response_style,response_language=excluded.response_language,updated_at=excluded.updated_at''',
-            (uid, req.custom_instructions.strip(), req.response_style, req.response_language, stamp()))
-    return {'ok':True,'custom_instructions':req.custom_instructions.strip(),'response_style':req.response_style,'response_language':req.response_language}
+        c.execute('''INSERT INTO app_user_preferences(user_id,custom_instructions,response_style,response_language,voice_language,default_web_search,default_deep_research,default_thinking,updated_at) VALUES(?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(user_id) DO UPDATE SET custom_instructions=excluded.custom_instructions,response_style=excluded.response_style,response_language=excluded.response_language,voice_language=excluded.voice_language,default_web_search=excluded.default_web_search,default_deep_research=excluded.default_deep_research,default_thinking=excluded.default_thinking,updated_at=excluded.updated_at''',
+            (uid, req.custom_instructions.strip(), req.response_style, req.response_language, req.voice_language, int(req.default_web_search), int(req.default_deep_research), int(req.default_thinking), stamp()))
+    return {'ok':True,'custom_instructions':req.custom_instructions.strip(),'response_style':req.response_style,'response_language':req.response_language,'voice_language':req.voice_language,'default_web_search':req.default_web_search,'default_deep_research':req.default_deep_research,'default_thinking':req.default_thinking}
 
 import io
 from pathlib import Path
