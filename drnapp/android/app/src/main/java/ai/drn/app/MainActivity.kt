@@ -152,20 +152,6 @@ private fun DrnApp(context:Context){
     var messages by remember{mutableStateOf(emptyList<ChatLine>())}
     var prompt by remember{mutableStateOf("")}
     var attachments by remember{mutableStateOf(emptyList<AttachmentOption>())}
-    val filePickerLauncher=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){ uri ->
-        if(uri!=null){
-            if(attachments.size>=4){error="حداکثر ۴ فایل قابل افزودن است."}
-            else task{
-                if(conversationId==0L){
-                    val created=withContext(Dispatchers.IO){api.call("/chats","POST")}
-                    conversationId=created.optLong("id")
-                }
-                val uploaded=withContext(Dispatchers.IO){api.uploadDocument(context,uri,conversationId)}
-                attachments=attachments+AttachmentOption(uploaded.optString("id"),uploaded.optString("filename"),uploaded.optLong("size_bytes"))
-                notice="فایل به گفتگو پیوست شد."
-            }
-        }
-    }
     val voiceLauncher=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){ result ->
         if(result.resultCode==Activity.RESULT_OK){
             val spoken=result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
@@ -188,6 +174,21 @@ private fun DrnApp(context:Context){
         scope.launch {
             try{block()}catch(e:Exception){error=e.message?:"خطای نامشخص"}
             finally{busy=false}
+        }
+    }
+
+    val filePickerLauncher=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){ uri ->
+        if(uri!=null){
+            if(attachments.size>=4){error="حداکثر ۴ فایل قابل افزودن است."}
+            else task{
+                if(conversationId==0L){
+                    val created=withContext(Dispatchers.IO){api.call("/chats","POST")}
+                    conversationId=created.optLong("id")
+                }
+                val uploaded=withContext(Dispatchers.IO){api.uploadDocument(context,uri,conversationId)}
+                attachments=attachments+AttachmentOption(uploaded.optString("id"),uploaded.optString("filename"),uploaded.optLong("size_bytes"))
+                notice="فایل به گفتگو پیوست شد."
+            }
         }
     }
     suspend fun refreshMe(){
@@ -217,6 +218,7 @@ private fun DrnApp(context:Context){
     }
     suspend fun loadChat(id:Long){
         conversationId=id
+        attachments=emptyList()
         val obj=withContext(Dispatchers.IO){api.call("/chats/$id/messages")}
         val arr=obj.optJSONArray("items")?:JSONArray()
         messages=(0 until arr.length()).mapNotNull{arr.optJSONObject(it)?.let{m->ChatLine(m.optString("role")=="user",m.optString("content"))}}
@@ -242,7 +244,7 @@ private fun DrnApp(context:Context){
             DrnDrawerContent(page,chats,
               onNavigate={destination->page=destination;scope.launch{drawerState.close()}},
               onSelectChat={id->scope.launch{drawerState.close();task{loadChat(id);page="chat"}}},
-              onNew={scope.launch{drawerState.close();task{val obj=withContext(Dispatchers.IO){api.call("/chats","POST")};conversationId=obj.optLong("id");messages=emptyList();page="chat"}}}
+              onNew={scope.launch{drawerState.close();task{val obj=withContext(Dispatchers.IO){api.call("/chats","POST")};conversationId=obj.optLong("id");messages=emptyList();attachments=emptyList();page="chat"}}}
             )
           }
         }
@@ -310,6 +312,7 @@ private fun DrnApp(context:Context){
                             val attachmentIds=JSONArray()
                             attachments.forEach{attachmentIds.put(it.id)}
                             val result=withContext(Dispatchers.IO){api.call("/chat","POST",JSONObject().put("text",text).put("model",selectedModel).put("conversation_id",conversationId).put("web_search",webSearch).put("deep_research",deepResearch).put("thinking",thinking).put("attachments",attachmentIds))}
+                            attachments.forEach{item->withContext(Dispatchers.IO){api.call("/files/${item.id}","DELETE")}}
                             messages=messages+ChatLine(false,result.optString("answer"));attachments=emptyList();notice="هزینه واقعی پاسخ: "+result.optDouble("wallet_charged")+" توکن Drn";refreshMe();refreshChats()
                         }},
                         onVoice={
@@ -664,7 +667,7 @@ private fun AppearanceScreen(onBack:()->Unit){
             Column(Modifier.padding(start=12.dp,end=9.dp,top=10.dp,bottom=7.dp)){
                 BasicTextField(prompt,onPrompt,Modifier.fillMaxWidth().defaultMinSize(minHeight=48.dp).padding(horizontal=4.dp,vertical=5.dp),
                     textStyle=androidx.compose.ui.text.TextStyle(color=InkText,fontSize=14.sp,lineHeight=22.sp),
-                    decorationBox={inner->Box{if(prompt.isEmpty())Text("پیامت را بنویس...",color=Muted);inner()}})
+                    decorationBox={inner->Box{if(prompt.isEmpty())Text("پیامت را بنویس یا فایل پیوست کن...",color=Muted);inner()}})
                 if(attachments.isNotEmpty()){
                     Column(Modifier.fillMaxWidth().padding(top=5.dp,bottom=5.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
                         attachments.forEach{item->
