@@ -566,6 +566,7 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                             }
                         }
                     }
+                }
             } else if (tab == "tools") {
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
                     Text("ابزارهای هوشمند", fontSize = 22.sp, fontWeight = FontWeight.Bold)
@@ -648,6 +649,7 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                             TextButton(onClick = { tab = "chat"; deepResearch = true; webSearch = false }) { Text("شروع تحقیق عمیق") }
                         }
                     }
+                }
             } else {
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("تنظیمات", fontSize = 22.sp, fontWeight = FontWeight.Bold)
