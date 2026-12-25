@@ -114,7 +114,11 @@ def wallet_summary(limit: int = 100, uid: int = Depends(auth)):
 def get_preferences(uid: int = Depends(auth)):
     with db() as c:
         row = c.execute('SELECT custom_instructions,response_style,response_language,voice_language,default_web_search,default_deep_research,default_thinking FROM app_user_preferences WHERE user_id=?', (uid,)).fetchone()
-    return dict(row) if row else {'custom_instructions':'','response_style':'balanced','response_language':'auto','voice_language':'fa-IR','default_web_search':0,'default_deep_research':0,'default_thinking':0}
+    if not row:
+        return {'custom_instructions':'','response_style':'balanced','response_language':'auto','voice_language':'fa-IR','default_web_search':False,'default_deep_research':False,'default_thinking':False}
+    result = dict(row)
+    for key in ('default_web_search','default_deep_research','default_thinking'): result[key] = bool(result[key])
+    return result
 
 @router.put('/settings')
 def save_preferences(req: PreferencesIn, uid: int = Depends(auth)):
