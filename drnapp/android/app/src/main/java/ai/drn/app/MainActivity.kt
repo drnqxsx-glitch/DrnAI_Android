@@ -40,19 +40,19 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
-private val Bg=Color(0xFF0E141C)
-private val Panel=Color(0xFF182330)
-private val Panel2=Color(0xFF202E3C)
-private val Mint=Color(0xFF83E0BA)
-private val InkText=Color(0xFFEAF1F5)
-private val Muted=Color(0xFF91A2B1)
-private val Hairline=Color.White.copy(alpha=.09f)
+private val Bg=Color(0xFF0B1220)
+private val Panel=Color(0xFF111C2B)
+private val Panel2=Color(0xFF182638)
+private val Mint=Color(0xFF2DD4BF)
+private val InkText=Color(0xFFF3F7FA)
+private val Muted=Color(0xFFA7B6C8)
+private val Hairline=Color(0xFF29384A)
 
 class MainActivity:ComponentActivity(){
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState)
-        window.statusBarColor=android.graphics.Color.rgb(14,20,28)
-        window.navigationBarColor=android.graphics.Color.rgb(14,20,28)
+        window.statusBarColor=android.graphics.Color.rgb(11,18,32)
+        window.navigationBarColor=android.graphics.Color.rgb(11,18,32)
         setContent { DrnApp(this) }
     }
 }
@@ -182,10 +182,29 @@ private fun DrnApp(context:Context){
         }
     }
 
+    val drawerState= rememberDrawerState(DrawerValue.Closed)
     MaterialTheme(colorScheme=darkColorScheme(primary=Mint,background=Bg,surface=Panel,onSurface=InkText)){
+      ModalNavigationDrawer(
+        drawerState=drawerState,
+        gesturesEnabled=logged&&linked,
+        drawerContent={
+          if(logged&&linked) ModalDrawerSheet(
+            drawerContainerColor=Panel,
+            drawerContentColor=InkText,
+            drawerTonalElevation=0.dp
+          ) {
+            DrnDrawerContent(page,chats,
+              onNavigate={destination->page=destination;scope.launch{drawerState.close()}},
+              onSelectChat={id->scope.launch{drawerState.close();task{loadChat(id);page="chat"}}},
+              onNew={scope.launch{drawerState.close();task{val obj=withContext(Dispatchers.IO){api.call("/chats","POST")};conversationId=obj.optLong("id");messages=emptyList();page="chat"}}}
+            )
+          }
+        }
+      ) {
         Column(Modifier.fillMaxSize().background(Bg)){
             Header(
                 show=logged&&linked,
+                onMenu={scope.launch{drawerState.open()}},
                 onAccount={page="account"},
                 onNew={task{val obj=withContext(Dispatchers.IO){api.call("/chats","POST")};conversationId=obj.optLong("id");messages=emptyList();page="chat"}}
             )
@@ -208,7 +227,13 @@ private fun DrnApp(context:Context){
                     "account"->AccountScreen(plan,balance,expiry,{page="plans"},{page="settings"}){
                         task{withContext(Dispatchers.IO){api.call("/auth/logout","POST")};api.clearToken();logged=false;linked=false}
                     }
-                    "settings"->SettingsScreen(apiBase,{apiBase=it;api.setBase(it)}){
+                    "settings"->SettingsHubScreen(
+                        onAppearance={page="appearance"},
+                        onConnection={page="connection"},
+                        onBack={page="account"}
+                    )
+                    "appearance"->AppearanceScreen(onBack={page="settings"})
+                    "connection"->SettingsConnectionScreen(apiBase,{apiBase=it;api.setBase(it)}){
                         task{refreshMe();refreshModels();notice="اتصال به‌روزرسانی شد."}
                     }
                     "plans"->PlansScreen(planItems,busy,invoiceDetails,paymentUrl,invoiceId,
@@ -262,15 +287,17 @@ private fun DrnApp(context:Context){
                 }
             }
         }
+      }
     }
 }
 
-@Composable private fun Header(show:Boolean,onAccount:()->Unit,onNew:()->Unit){
-    Row(Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=9.dp),verticalAlignment=Alignment.CenterVertically){
-        Box(Modifier.size(35.dp).clip(RoundedCornerShape(11.dp)).background(Brush.linearGradient(listOf(Mint,Color(0xFF4F9CB0)))),contentAlignment=Alignment.Center){Text("D",color=Bg,fontSize=23.sp,fontWeight=FontWeight.Black)}
+@Composable private fun Header(show:Boolean,onMenu:()->Unit,onNew:()->Unit){
+    Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=7.dp),verticalAlignment=Alignment.CenterVertically){
+        IconButton(onClick=onMenu,enabled=show){Icon(Icons.Default.Menu,null,tint=InkText)}
+        Box(Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)).background(Brush.linearGradient(listOf(Mint,Color(0xFF168F8A)))),contentAlignment=Alignment.Center){Text("D",color=Bg,fontSize=22.sp,fontWeight=FontWeight.Black)}
         Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)){Text("DRN AI",color=InkText,fontWeight=FontWeight.ExtraBold,letterSpacing=2.sp);Text("INTELLIGENCE, REFINED",color=Muted,fontSize=8.sp,letterSpacing=1.2.sp)}
-        if(show){IconButton(onClick=onNew){Icon(Icons.Default.Add,null,tint=Mint)};IconButton(onClick=onAccount){Icon(Icons.Default.AccountCircle,null,tint=InkText)}}
+        Column(Modifier.weight(1f)){Text("DRN AI",color=InkText,fontWeight=FontWeight.ExtraBold,letterSpacing=1.6.sp);Text("MIDNIGHT EDITION",color=Muted,fontSize=8.sp,letterSpacing=1.1.sp)}
+        if(show) IconButton(onClick=onNew){Icon(Icons.Default.Add,null,tint=Mint)}
     }
 }
 @Composable private fun BrandMark(){
