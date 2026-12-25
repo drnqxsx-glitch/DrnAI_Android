@@ -47,6 +47,7 @@ def delete_chat(cid: int, uid: int = Depends(auth)):
         if cur.rowcount != 1:
             raise HTTPException(404, 'گفت‌وگو پیدا نشد.')
         c.execute('DELETE FROM app_chat_messages WHERE conversation_id=? AND user_id=?', (cid, uid))
+        c.execute('DELETE FROM app_chat_attachments WHERE conversation_id=? AND user_id=?', (cid, uid))
     return {'ok': True}
 
 @router.get('/chats/folders')
