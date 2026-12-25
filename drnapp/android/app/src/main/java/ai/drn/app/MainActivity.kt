@@ -165,7 +165,7 @@ private fun DrnApp(context:Context){
         if(imageModels.none{it.id==selectedImageModel&&it.allowed}) selectedImageModel=imageModels.firstOrNull{it.allowed}?.id.orEmpty()
     }
     suspend fun refreshChats(){
-        val obj=withContext(Dispatchers.IO){api.call("/chats")}
+        val obj=withContext(Dispatchers.IO){api.call("/chats/search")}
         val arr=obj.optJSONArray("items")?:JSONArray()
         chats=(0 until arr.length()).mapNotNull{arr.optJSONObject(it)}
     }
@@ -250,7 +250,7 @@ private fun DrnApp(context:Context){
                         onOpen={if(paymentUrl.isNotBlank())context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(paymentUrl)))},
                         onSubmit={task{withContext(Dispatchers.IO){api.call("/payments/$invoiceId/submit","POST")};notice="پرداخت برای بررسی ثبت شد."}}
                     )
-                    "history"->HistoryScreen(chats,busy,{task{refreshChats()}},{id->task{loadChat(id);page="chat"}},{task{val o=withContext(Dispatchers.IO){api.call("/chats","POST")};conversationId=o.optLong("id");messages=emptyList();page="chat"}})
+                    "history"->HistoryScreen(chats,busy,{task{refreshChats()}},{id->task{loadChat(id);page="chat"}},{task{val o=withContext(Dispatchers.IO){api.call("/chats","POST")};conversationId=o.optLong("id");messages=emptyList();page="chat"}},{id,p->task{withContext(Dispatchers.IO){api.call("/chats/$id","PATCH",JSONObject().put("pinned",p))};refreshChats()}},{id,f->task{withContext(Dispatchers.IO){api.call("/chats/$id","PATCH",JSONObject().put("folder",f))};refreshChats()}})
                     "image"->ImageStudioScreen(imageModels,selectedImageModel,{selectedImageModel=it},imagePrompt,{imagePrompt=it},imageResult,busy){
                         task{
                             val obj=withContext(Dispatchers.IO){api.call("/images/generate","POST",JSONObject().put("prompt",imagePrompt).put("model",selectedImageModel))}
@@ -670,8 +670,10 @@ private fun AppearanceScreen(onBack:()->Unit){
         }
     }
 }
-@Composable private fun HistoryScreen(chats:List<JSONObject>,busy:Boolean,onRefresh:()->Unit,onSelect:(Long)->Unit,onNew:()->Unit){
+@Composable private fun HistoryScreen(chats:List<JSONObject>,busy:Boolean,onRefresh:()->Unit,onSelect:(Long)->Unit,onNew:()->Unit,onPin:(Long,Boolean)->Unit,onFolder:(Long,String)->Unit){
     var query by remember{mutableStateOf("")}
+    var folderTarget by remember{mutableStateOf(0L)}
+    var folderName by remember{mutableStateOf("")}
     val filtered=chats.filter{it.optString("title").contains(query,true)||it.optString("preview").contains(query,true)}
     Column(Modifier.fillMaxSize().padding(horizontal=16.dp,vertical=10.dp)){
         Row(verticalAlignment=Alignment.CenterVertically){
@@ -705,12 +707,20 @@ private fun AppearanceScreen(onBack:()->Unit){
                                 Text(c.optString("title").ifBlank{"گفتگوی بدون عنوان"},color=InkText,fontWeight=FontWeight.SemiBold,fontSize=13.sp,maxLines=1)
                                 Text(c.optString("preview"),color=Muted,fontSize=11.sp,maxLines=2,modifier=Modifier.padding(top=4.dp))
                             }
+                            IconButton(onClick={folderTarget=c.optLong("id");folderName=c.optString("folder")}){Icon(Icons.Default.Folder,null,tint=if(c.optString("folder").isNotBlank())Mint else Muted)}
+                            IconButton(onClick={onPin(c.optLong("id"),!c.optBoolean("pinned"))}){Icon(Icons.Default.PushPin,null,tint=if(c.optBoolean("pinned"))Mint else Muted)}
                             Icon(Icons.Default.ChevronRight,null,tint=Muted)
                         }
                     }
                 }
             }
         }
+    }
+    if(folderTarget!=0L){
+        AlertDialog(onDismissRequest={folderTarget=0L},containerColor=Panel,title={Text("پوشه گفتگو",color=InkText)},
+            text={OutlinedTextField(value=folderName,onValueChange={folderName=it},label={Text("نام پوشه")},singleLine=true)},
+            confirmButton={TextButton(onClick={onFolder(folderTarget,folderName);folderTarget=0L}){Text("ذخیره",color=Mint)}},
+            dismissButton={TextButton(onClick={folderTarget=0L}){Text("انصراف",color=Muted)}})
     }
 }
 @Composable private fun ImageStudioScreen(models:List<ModelOption>,selected:String,onModel:(String)->Unit,prompt:String,onPrompt:(String)->Unit,result:String,busy:Boolean,onGenerate:()->Unit){
