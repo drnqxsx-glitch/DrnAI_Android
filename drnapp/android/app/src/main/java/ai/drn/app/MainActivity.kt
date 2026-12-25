@@ -326,7 +326,7 @@ private fun DrnApp(context:Context){
                         }
                     }
                     else->ChatScreen(messages,prompt,{prompt=it},attachments,{filePickerLauncher.launch(arrayOf("text/*","application/pdf","application/json","application/vnd.openxmlformats-officedocument.wordprocessingml.document","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))},{item->task{withContext(Dispatchers.IO){api.call("/files/${item.id}","DELETE")};attachments=attachments.filterNot{it.id==item.id}}},models,selectedModel,{selectedModel=it},plan,webSearch,{webSearch=it},deepResearch,{deepResearch=it},thinking,{thinking=it},busy,
-                        onSend={val text=prompt.trim();if(text.isNotEmpty()&&selectedModel.isNotBlank())task{
+                        onSend={val text=prompt.trim().ifBlank{if(attachments.isNotEmpty())"لطفاً فایل پیوست‌شده را تحلیل و خلاصه کن." else ""};if(text.isNotEmpty()&&selectedModel.isNotBlank())task{
                             if(conversationId==0L){val o=withContext(Dispatchers.IO){api.call("/chats","POST")};conversationId=o.optLong("id")}
                             messages=messages+ChatLine(true,text);prompt=""
                             val attachmentIds=JSONArray()
@@ -550,6 +550,7 @@ private fun SettingsHubScreen(onConnection:()->Unit,onBack:()->Unit){
     onSend:()->Unit,onVoice:()->Unit){
     var menu by remember{mutableStateOf(false)}
     val clipboard=LocalClipboardManager.current
+    val canSend=prompt.isNotBlank()||attachments.isNotEmpty()
     Column(Modifier.fillMaxSize().padding(horizontal=16.dp)){
         Row(Modifier.fillMaxWidth().padding(top=7.dp,bottom=12.dp),verticalAlignment=Alignment.CenterVertically){
             Column(Modifier.weight(1f)){
@@ -654,9 +655,9 @@ private fun SettingsHubScreen(onConnection:()->Unit,onBack:()->Unit){
                     IconButton(onClick=onVoice){Icon(Icons.Default.Mic,null,tint=Muted)}
                     Spacer(Modifier.weight(1f))
                     Text(if(busy)"در حال پردازش" else "ارسال",color=Muted,fontSize=10.sp,modifier=Modifier.padding(end=7.dp))
-                    IconButton(onClick=onSend,enabled=prompt.isNotBlank()&&!busy,modifier=Modifier.size(39.dp).clip(CircleShape).background(if(prompt.isNotBlank()&&!busy)Mint else Panel2)){
+                    IconButton(onClick=onSend,enabled=canSend&&!busy,modifier=Modifier.size(39.dp).clip(CircleShape).background(if(canSend&&!busy)Mint else Panel2)){
                         if(busy)CircularProgressIndicator(Modifier.size(18.dp),color=Mint,strokeWidth=2.dp)
-                        else Icon(Icons.Default.ArrowUpward,null,tint=if(prompt.isNotBlank())Bg else Muted)
+                        else Icon(Icons.Default.ArrowUpward,null,tint=if(canSend)Bg else Muted)
                     }
                 }
             }
