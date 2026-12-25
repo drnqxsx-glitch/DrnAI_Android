@@ -157,6 +157,9 @@ private fun DrnApp(context:Context){
     var notice by remember{mutableStateOf("")}
     var plan by remember{mutableStateOf("free")}
     var balance by remember{mutableStateOf(0.0)}
+    var walletData by remember{mutableStateOf(JSONObject())}
+    var preferences by remember{mutableStateOf(JSONObject().put("custom_instructions","").put("response_style","balanced").put("response_language","auto"))}
+    var chatSearchGeneration by remember{mutableStateOf(0)}
     var textUsed by remember{mutableStateOf(0)}
     var textLimit by remember{mutableStateOf(0)}
     var imageUsed by remember{mutableStateOf(0)}
@@ -236,11 +239,19 @@ private fun DrnApp(context:Context){
         if(imageModels.none{it.id==selectedImageModel&&it.allowed}) selectedImageModel=imageModels.firstOrNull{it.allowed}?.id.orEmpty()
     }
     suspend fun refreshChats(query:String=""){
-        val path=if(query.isBlank())"/chats/search" else "/chats/search?q="+Uri.encode(query)
+        val requestId=chatSearchGeneration+1
+        chatSearchGeneration=requestId
+        val path=if(query.isBlank())"/chats/search?limit=200" else "/chats/search?q="+Uri.encode(query)+"&limit=200"
         val obj=withContext(Dispatchers.IO){api.call(path)}
         val arr=obj.optJSONArray("items")?:JSONArray()
-        chats=(0 until arr.length()).mapNotNull{arr.optJSONObject(it)}
+        val result=(0 until arr.length()).mapNotNull{arr.optJSONObject(it)}
+        if(requestId==chatSearchGeneration) chats=result
     }
+    suspend fun refreshWallet(){
+        walletData=withContext(Dispatchers.IO){api.call("/wallet?limit=200")}
+        balance=walletData.optDouble("balance",balance)
+    }
+    suspend fun refreshSettings(){preferences=withContext(Dispatchers.IO){api.call("/settings")}}
     suspend fun loadChat(id:Long){
         conversationId=id
         attachments=emptyList()
@@ -258,6 +269,12 @@ private fun DrnApp(context:Context){
         }
     }
 
+    LaunchedEffect(page,logged,linked){
+        if(logged&&linked){
+            try{when(page){"history"->refreshChats();"wallet"->refreshWallet();"settings"->refreshSettings()}}
+            catch(e:Exception){error=e.message?:"بارگذاری اطلاعات این بخش ناموفق بود"}
+        }
+    }
     val drawerState= rememberDrawerState(DrawerValue.Closed)
     MaterialTheme(colorScheme=darkColorScheme(primary=Mint,background=Bg,surface=Panel,onSurface=InkText)){
       ModalNavigationDrawer(
@@ -302,7 +319,8 @@ private fun DrnApp(context:Context){
                     "account"->AccountScreen(plan,balance,expiry,textUsed,textLimit,imageUsed,imageLimit,{page="plans"},{page="settings"}){
                         task{withContext(Dispatchers.IO){api.call("/auth/logout","POST")};api.clearToken();logged=false;linked=false}
                     }
-                    "settings"->SettingsHubScreen(onConnection={page="connection"},onBack={page="account"})
+                    "wallet"->WalletScreen(walletData,busy,{task{refreshWallet();refreshMe()}},{page="plans"},{page="account"})
+                    "settings"->SettingsHubScreen(preferences,busy,{value->task{withContext(Dispatchers.IO){api.call("/settings","PUT",value)};refreshSettings();notice="تنظیمات ذخیره شد."}},{page="connection"},{page="account"})
                     "connection"->SettingsConnectionScreen(apiBase,{apiBase=it;api.setBase(it)}){
                         task{refreshMe();refreshModels();notice="اتصال به‌روزرسانی شد."}
                     }
@@ -321,7 +339,7 @@ private fun DrnApp(context:Context){
                         onOpen={if(paymentUrl.isNotBlank())context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(paymentUrl)))},
                         onSubmit={task{withContext(Dispatchers.IO){api.call("/payments/$invoiceId/submit","POST")};notice="پرداخت برای بررسی ثبت شد."}}
                     )
-                    "history"->HistoryScreen(chats,busy,{task{refreshChats()}},{q->scope.launch{delay(350);try{refreshChats(q)}catch(e:Exception){error=e.message?:"جستجو ناموفق بود"}}},{id->task{loadChat(id);page="chat"}},{task{val o=withContext(Dispatchers.IO){api.call("/chats","POST")};conversationId=o.optLong("id");messages=emptyList();attachments=emptyList();page="chat"}},{id,p->task{withContext(Dispatchers.IO){api.call("/chats/$id","PATCH",JSONObject().put("pinned",p))};refreshChats()}},{id,f->task{withContext(Dispatchers.IO){api.call("/chats/$id","PATCH",JSONObject().put("folder",f))};refreshChats()}},{id->task{withContext(Dispatchers.IO){api.call("/chats/$id","DELETE")};refreshChats()}})
+                    "history"->HistoryScreen(chats,busy,{task{refreshChats()}},{q->scope.launch{try{refreshChats(q)}catch(e:Exception){error=e.message?:"جستجو ناموفق بود"}}},{id->task{loadChat(id);page="chat"}},{task{val o=withContext(Dispatchers.IO){api.call("/chats","POST")};conversationId=o.optLong("id");messages=emptyList();attachments=emptyList();page="chat"}},{id,p->task{withContext(Dispatchers.IO){api.call("/chats/$id","PATCH",JSONObject().put("pinned",p))};refreshChats()}},{id,f->task{withContext(Dispatchers.IO){api.call("/chats/$id","PATCH",JSONObject().put("folder",f))};refreshChats()}},{id->task{withContext(Dispatchers.IO){api.call("/chats/$id","DELETE")};refreshChats()}})
                     "image"->ImageStudioScreen(imageModels,selectedImageModel,{selectedImageModel=it},imagePrompt,{imagePrompt=it},imageResult,busy){
                         task{
                             val obj=withContext(Dispatchers.IO){api.call("/images/generate","POST",JSONObject().put("prompt",imagePrompt).put("model",selectedImageModel))}
@@ -450,6 +468,13 @@ private fun DrnDrawerContent(
         Spacer(Modifier.weight(1f))
         HorizontalDivider(color=Hairline)
         NavigationDrawerItem(
+            label={Text("کیف پول",fontSize=14.sp)},
+            selected=page=="wallet",
+            onClick={onNavigate("wallet")},
+            icon={Icon(Icons.Default.AccountBalanceWallet,null)},
+            colors=NavigationDrawerItemDefaults.colors(selectedContainerColor=Mint.copy(alpha=.14f),selectedIconColor=Mint,selectedTextColor=InkText,unselectedIconColor=Muted,unselectedTextColor=InkText)
+        )
+        NavigationDrawerItem(
             label={Text("حساب کاربری",fontSize=14.sp)},
             selected=page=="account"||page=="plans",
             onClick={onNavigate("account")},
@@ -475,7 +500,7 @@ private fun DrnDrawerContent(
                 unselectedTextColor=InkText
             )
         )
-        Text("Drn AI · 3.8.4",color=Muted,fontSize=10.sp,modifier=Modifier.align(Alignment.CenterHorizontally).padding(top=8.dp))
+        Text("Drn AI · 3.8.5",color=Muted,fontSize=10.sp,modifier=Modifier.align(Alignment.CenterHorizontally).padding(top=8.dp))
     }
 }
 
