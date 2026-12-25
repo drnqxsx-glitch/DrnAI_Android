@@ -205,7 +205,6 @@ private fun DrnApp(context:Context){
             Header(
                 show=logged&&linked,
                 onMenu={scope.launch{drawerState.open()}},
-                onAccount={page="account"},
                 onNew={task{val obj=withContext(Dispatchers.IO){api.call("/chats","POST")};conversationId=obj.optLong("id");messages=emptyList();page="chat"}}
             )
             when{
