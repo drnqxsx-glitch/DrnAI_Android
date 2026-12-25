@@ -88,7 +88,7 @@ load_dotenv()
 
 import logging
 import subprocess
-BOT_VERSION = "4.1.30"
+BOT_VERSION = "4.1.33"
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
@@ -124,6 +124,14 @@ PAID_WEB_SEARCH_QUERY_MODEL = os.getenv("PAID_WEB_SEARCH_QUERY_MODEL", "deepseek
 # PROFIT_MODE=markup : profit is PROFIT_PERCENT on top of COST     (price = cost * 1.25 for 25%).
 PROFIT_PERCENT = float(os.getenv("PROFIT_PERCENT", "25"))
 PROFIT_MODE = os.getenv("PROFIT_MODE", "margin").strip().lower()
+if not math.isfinite(PROFIT_PERCENT):
+    raise ValueError("PROFIT_PERCENT must be a finite number")
+if PROFIT_MODE not in {"margin", "markup"}:
+    raise ValueError("PROFIT_MODE must be either 'margin' or 'markup'")
+if PROFIT_MODE == "margin" and not (0 < PROFIT_PERCENT < 100):
+    raise ValueError("For margin mode, PROFIT_PERCENT must be greater than 0 and less than 100")
+if PROFIT_MODE == "markup" and not (0 < PROFIT_PERCENT <= 1000):
+    raise ValueError("For markup mode, PROFIT_PERCENT must be greater than 0 and at most 1000")
 
 def kaya_credit_toman_rate():
     """Return only a verified synchronized KayaAI credit-to-Toman rate; never fall back to env estimates."""
@@ -140,11 +148,20 @@ def kaya_credit_toman_rate():
 
 
 def apply_profit(provider_toman: float) -> Decimal:
-    """Enforce 25% gross margin: sale price = actual provider cost / 0.75."""
+    """Apply the single configured pricing rule to an authoritative provider cost."""
     cost = Decimal(str(provider_toman))
+    percent = Decimal(str(PROFIT_PERCENT)) / Decimal("100")
     if not cost.is_finite() or cost < 0:
         raise ValueError("Invalid actual provider cost")
-    return cost / Decimal("0.75")
+    if not percent.is_finite() or percent <= 0:
+        raise ValueError("Invalid profit percentage")
+    if PROFIT_MODE == "margin":
+        if percent >= 1:
+            raise ValueError("Gross margin must be below 100 percent")
+        return cost / (Decimal("1") - percent)
+    if PROFIT_MODE == "markup":
+        return cost * (Decimal("1") + percent)
+    raise ValueError("Invalid profit mode")
 
 
 def toman_to_wallet_tenths(sale_toman: float) -> int:
@@ -980,8 +997,7 @@ L10N = {
         "cost_msg_footer": "\n\n💰 Message cost: {cost} tokens | Balance: {bal} tokens",
         "cost_img_footer": "💰 Image cost: {cost} tokens | Balance: {bal} tokens",
         "web_sources": "\n\n🌐 <b>Web Search Sources:</b>",
-        "img_done_caption": "✅ Image generated\nModel: {model}",
-        "img_wait_paid": "⏳ Image request sent; please wait...",
+        "img_done_caption": "✅ Image generated\nModel: {model}",        "img_wait_paid": "⏳ Image request sent; please wait...",
         "img_wait_free": "⏳ Free image request queued; waiting for worker...",
         "img_err_refund": "⚠️ Image error; reserved balance refunded:\n{err}",
         "img_free_cooldown": "⏱ Free image generation has a {cd}s cooldown; try again in {left}s.",
@@ -1190,13 +1206,19 @@ def wallet_create_payment(user_id, tokens):
 
 
 def calc_profit_tenths(wallet_tenths: int) -> int:
-    if wallet_tenths <= 0:
+    """Profit portion of a sale amount, using the same margin/markup policy as apply_profit."""
+    sale = int(wallet_tenths)
+    if sale <= 0:
         return 0
-    p = PROFIT_PERCENT / 100.0
-    if PROFIT_MODE == "markup":
-        base = wallet_tenths / (1.0 + p)
-        return max(0, wallet_tenths - int(round(base)))
-    return max(0, int(round(wallet_tenths * p)))
+    p = Decimal(str(PROFIT_PERCENT)) / Decimal("100")
+    sale_value = Decimal(sale)
+    if PROFIT_MODE == "margin":
+        profit = sale_value * p
+    elif PROFIT_MODE == "markup":
+        profit = sale_value * p / (Decimal("1") + p)
+    else:
+        raise ValueError("Invalid profit mode")
+    return max(0, int(profit.to_integral_value(rounding=ROUND_CEILING)))
 
 def record_paid_ledger(user_id: int, kind: str, model: str, source: str,
                        sale_tenths: int, detail: str = "", actual_provider_cost_toman=None):
@@ -1974,8 +1996,7 @@ async def diagnostics_text():
     lines = ["<b>آزمایش 🔎 ارتباط با سرویس‌ها</b>", "", "این آزمایش فقط بررسی می‌کند ربات می‌تواند به آدرس سرویس وصل شود؛ موجودی، سهمیه یا امکان انجام همه نوع درخواست را تضمین نمی‌کند.", ""]
     for key in ("apillmfree", "inferway", "kitani", "horde"):
         label = "AI Horde" if key == "horde" else PROVIDERS[key]["label"]
-        state, ms = await check_service_connection(key)
-        timing = f" · {ms} ms" if ms is not None else ""
+        state, ms = await check_service_connection(key)        timing = f" · {ms} ms" if ms is not None else ""
         lines.append(f"{label}: {state}{timing}")
     lines.extend(["", "این تست اتصال API را می‌سنجد؛ موجودی مالی را بررسی نمی‌کند."])
     return "\n".join(lines)
@@ -2974,8 +2995,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 NSFW_PROMPT_TERMS = re.compile(
     r"\b(nsfw|nude|nudes|nudity|naked| topless|bottomless|explicit|porn|porno|pornography|hentai|"
     r"sexually explicit|sexual content|erotic|erotica|fetish|genitals|penis|vagina|vulva|"
-    r"breasts exposed|nipples?|areola|orgasm|masturbat(?:e|ion)|blowjob|handjob|cum(?:shot)?|"
-    r"性交|xxx|adult content)\b"
+    r"breasts exposed|nipples?|areola|orgasm|masturbat(?:e|ion)|blowjob|handjob|cum(?:shot)?|"    r"性交|xxx|adult content)\b"
     r"|\u0646\u0648\u062f|\u0628\u0631\u0647\u0646\u0647|\u0633\u06a9\u0633\u06cc|\u067e\u0648\u0631\u0646"
     r"|\u062c\u0646\u0633\u06cc|\u0627\u0646\u062f\u0627\u0645 \u062c\u0646\u0633\u06cc|"
     r"\u0622\u0645\u06cc\u0632\u0634|\u0627\u0631\u062a\u06cc\u06a9|\u062a\u0648\u0644\u06cc\u062f \u0645\u062d\u062a\u0648\u0627\u06cc \u0628\u0632\u0631\u06af\u0633\u0627\u0644",
@@ -3974,8 +3994,7 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
     elif action.startswith("kaya_model_page:"):
         try:
-            page = int(action.rsplit(":", 1)[1])
-        except ValueError:
+            page = int(action.rsplit(":", 1)[1])        except ValueError:
             page = 0
         ws_mode = context.user_data.get("paid_web_search_mode", "auto")
         context.user_data["_user_id"] = user_id
@@ -4974,8 +4993,7 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
     lang = get_user_lang(user_id, context)
     prompt = (update.message.text or "").strip()
     uploaded_document_text = context.user_data.pop("_document_text", "")
-    if uploaded_document_text:
-        prompt = (prompt + "\n\n" + uploaded_document_text).strip()
+    if uploaded_document_text:        prompt = (prompt + "\n\n" + uploaded_document_text).strip()
     if not prompt:
         return
     if mode == "text" and subscription_nsfw_locked(user_id, "text") and nsfw_text_detected(prompt):
@@ -5974,8 +5992,7 @@ def _admin_subscription_list(page=0, lang="fa"):
     if page: nav.append(InlineKeyboardButton("⬅️ قبلی" if lang!="en" else "⬅️ Previous",callback_data=f"admin:subs:page:{page-1}"))
     if offset+size<total: nav.append(InlineKeyboardButton("بعدی ➡️" if lang!="en" else "Next ➡️",callback_data=f"admin:subs:page:{page+1}"))
     if nav: buttons.append(nav)
-    buttons.append([InlineKeyboardButton("↩️ پنل مدیریت" if lang!="en" else "↩️ Admin panel",callback_data="admin:refresh")])
-    title=(f"👑 <b>Subscription management</b>\nUsers: {total}\nPage: {page+1}" if lang=="en" else f"👑 <b>مدیریت اشتراک کاربران</b>\nتعداد کاربران: {total}\nصفحه: {page+1}")
+    buttons.append([InlineKeyboardButton("↩️ پنل مدیریت" if lang!="en" else "↩️ Admin panel",callback_data="admin:refresh")])    title=(f"👑 <b>Subscription management</b>\nUsers: {total}\nPage: {page+1}" if lang=="en" else f"👑 <b>مدیریت اشتراک کاربران</b>\nتعداد کاربران: {total}\nصفحه: {page+1}")
     return title,InlineKeyboardMarkup(buttons)
 
 
@@ -6623,10 +6640,9 @@ KAYA_PRICING_IMAGE_ALIASES = {
     "google/gemini-3.1-flash-lite-image": "google/gemini-3.1-flash-lite-image:batch",
 }
 
-# Controlled, one-request-at-a-time KayaAI probes on 2026-12-23 returned both
-# upstream USD cost and the matching account credits.totalUsed delta. The two
-# independent ratios agree at 1 USD = 1,020 KayaAI credits. These are actual
-# successful API charges, not dashboard estimates or inferred token rates.
+# Calibrated from controlled successful KayaAI requests: inline upstream USD
+# cost matched the account credits.totalUsed delta. This is a measured conversion
+# constant (not a model-price estimate); re-probe if KayaAI changes its billing unit.
 KAYA_CREDITS_PER_USD = 1020.0
 KAYA_VERIFIED_IMAGE_COST_SAMPLES = {
     "google/gemini-3.1-flash-lite-image:batch": {
@@ -6975,8 +6991,7 @@ async def sync_kaya_catalog(force=False):
                       f"cards={len(catalog_ids)}; advertised={advertised_total or 'unknown'}; "
                       f"target_matches={len(target_catalog_ids)}/8; "
                       f"target_text_priced={len(parsed)}/8; target_image_cards={len(image_card_texts)}/3; "
-                      f"target_image_catalog_or_usage_priced={len(image_parsed)}/3; "
-                      f"image_usage_samples=" + ",".join(f"{k}:{v}" for k, v in sorted(image_usage_counts.items())) + "; "
+                      f"target_image_catalog_or_usage_priced={len(image_parsed)}/3; "                      f"image_usage_samples=" + ",".join(f"{k}:{v}" for k, v in sorted(image_usage_counts.items())) + "; "
                       f"verified_inline_image_samples=" + ",".join(f"{k}:{v:.6f}" for k, v in sorted(verified_inline_samples.items())) + "; "
                       f"missing_text={','.join(missing_text) or 'none'}; "
                       f"missing_image_catalog_price={','.join(missing_image) or 'none'}; "
