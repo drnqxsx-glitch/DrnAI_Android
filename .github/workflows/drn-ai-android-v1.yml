@@ -1,8 +1,8 @@
-name: Drn AI Android 3.8.0
+name: Drn AI Android 3.8.1
 
 on:
   push:
-    branches: ["android-app-v1", "upgrade/drn-ai-3.8.0"]
+    branches: ["android-app-v1", "upgrade/drn-ai-3.8.0", "upgrade/drn-ai-3.8.1-ui"]
     tags: ["v*.*.*"]
   workflow_dispatch:
 
@@ -44,7 +44,7 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: DrnAI-Android-3.8.0-debug
+          name: DrnAI-Android-3.8.1-debug
           path: drnapp/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
