@@ -183,6 +183,7 @@ private fun DrnApp(context:Context){
     var webSearch by remember{mutableStateOf(false)}
     var deepResearch by remember{mutableStateOf(false)}
     var thinking by remember{mutableStateOf(false)}
+    var voiceLanguage by remember{mutableStateOf("fa-IR")}
     var imagePrompt by remember{mutableStateOf("")}
     var imageResult by remember{mutableStateOf("")}
     var planItems by remember{mutableStateOf(emptyList<PlanOption>())}
@@ -251,7 +252,13 @@ private fun DrnApp(context:Context){
         walletData=withContext(Dispatchers.IO){api.call("/wallet?limit=200")}
         balance=walletData.optDouble("balance",balance)
     }
-    suspend fun refreshSettings(){preferences=withContext(Dispatchers.IO){api.call("/settings")}}
+    suspend fun refreshSettings(){
+        preferences=withContext(Dispatchers.IO){api.call("/settings")}
+        webSearch=preferences.optBoolean("default_web_search",false)
+        deepResearch=preferences.optBoolean("default_deep_research",false)
+        thinking=preferences.optBoolean("default_thinking",false)
+        voiceLanguage=preferences.optString("voice_language","fa-IR")
+    }
     suspend fun loadChat(id:Long){
         conversationId=id
         attachments=emptyList()
@@ -363,7 +370,7 @@ private fun DrnApp(context:Context){
                         onVoice={
                             val intent=Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply{
                                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                putExtra(RecognizerIntent.EXTRA_LANGUAGE,"fa-IR")
+                                putExtra(RecognizerIntent.EXTRA_LANGUAGE,voiceLanguage)
                                 putExtra(RecognizerIntent.EXTRA_PROMPT,"با Drn AI صحبت کن")
                             }
                             try{voiceLauncher.launch(intent)}catch(_:Exception){error="سرویس تشخیص گفتار روی این دستگاه در دسترس نیست."}
@@ -511,6 +518,11 @@ private fun SettingsHubScreen(preferences:JSONObject,busy:Boolean,onSave:(JSONOb
     var language by remember(preferences.toString()){mutableStateOf(preferences.optString("response_language","auto"))}
     var styleMenu by remember{mutableStateOf(false)}
     var languageMenu by remember{mutableStateOf(false)}
+    var voiceMenu by remember{mutableStateOf(false)}
+    var voiceLanguage by remember(preferences.toString()){mutableStateOf(preferences.optString("voice_language","fa-IR"))}
+    var defaultWeb by remember(preferences.toString()){mutableStateOf(preferences.optBoolean("default_web_search",false))}
+    var defaultResearch by remember(preferences.toString()){mutableStateOf(preferences.optBoolean("default_deep_research",false))}
+    var defaultThinking by remember(preferences.toString()){mutableStateOf(preferences.optBoolean("default_thinking",false))}
     val styleLabels=mapOf("balanced" to "متعادل","concise" to "مختصر و مستقیم","detailed" to "مفصل و مرحله‌ای","professional" to "حرفه‌ای","creative" to "خلاقانه")
     val languageLabels=mapOf("auto" to "خودکار؛ مطابق زبان کاربر","fa" to "فارسی","en" to "انگلیسی")
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp)){
@@ -523,8 +535,15 @@ private fun SettingsHubScreen(preferences:JSONObject,busy:Boolean,onSave:(JSONOb
         Box { TextButton(onClick={styleMenu=true}){Text(styleLabels[style]?:style,color=Mint);Icon(Icons.Default.ExpandMore,null,tint=Mint)};DropdownMenu(styleMenu,{styleMenu=false}){styleLabels.forEach{(key,value)->DropdownMenuItem(text={Text(value)},onClick={style=key;styleMenu=false})}} }
         Text("زبان پاسخ",color=InkText,fontSize=12.sp,modifier=Modifier.padding(top=8.dp))
         Box { TextButton(onClick={languageMenu=true}){Text(languageLabels[language]?:language,color=Mint);Icon(Icons.Default.ExpandMore,null,tint=Mint)};DropdownMenu(languageMenu,{languageMenu=false}){languageLabels.forEach{(key,value)->DropdownMenuItem(text={Text(value)},onClick={language=key;languageMenu=false})}} }
+        Text("زبان ورودی صوتی",color=InkText,fontSize=12.sp,modifier=Modifier.padding(top=8.dp))
+        Box { TextButton(onClick={voiceMenu=true}){Text(if(voiceLanguage=="en-US")"English (US)" else "فارسی",color=Mint);Icon(Icons.Default.ExpandMore,null,tint=Mint)};DropdownMenu(voiceMenu,{voiceMenu=false}){DropdownMenuItem(text={Text("فارسی")},onClick={voiceLanguage="fa-IR";voiceMenu=false});DropdownMenuItem(text={Text("English (US)")},onClick={voiceLanguage="en-US";voiceMenu=false})} }
+        Spacer(Modifier.height(10.dp));Text("پیش‌فرض‌های گفتگو",color=Mint,fontSize=14.sp,fontWeight=FontWeight.Bold)
+        Row(verticalAlignment=Alignment.CenterVertically,modifier=Modifier.fillMaxWidth()){Text("وب‌سرچ در گفتگوی جدید",color=InkText,fontSize=12.sp,modifier=Modifier.weight(1f));Switch(checked=defaultWeb,onCheckedChange={defaultWeb=it})}
+        Row(verticalAlignment=Alignment.CenterVertically,modifier=Modifier.fillMaxWidth()){Text("Deep Research",color=InkText,fontSize=12.sp,modifier=Modifier.weight(1f));Switch(checked=defaultResearch,onCheckedChange={defaultResearch=it})}
+        Row(verticalAlignment=Alignment.CenterVertically,modifier=Modifier.fillMaxWidth()){Text("Thinking",color=InkText,fontSize=12.sp,modifier=Modifier.weight(1f));Switch(checked=defaultThinking,onCheckedChange={defaultThinking=it})}
+        Text("گزینه‌های پیش‌فرض بر اساس سطح اشتراک فعال هستند؛ در صورت نداشتن دسترسی، سرور درخواست را رد می‌کند.",color=Muted,fontSize=10.sp,lineHeight=16.sp)
         Spacer(Modifier.height(14.dp))
-        PrimaryButton("ذخیره تنظیمات",busy,{onSave(JSONObject().put("custom_instructions",instructions).put("response_style",style).put("response_language",language))})
+        PrimaryButton("ذخیره تنظیمات",busy,{onSave(JSONObject().put("custom_instructions",instructions).put("response_style",style).put("response_language",language).put("voice_language",voiceLanguage).put("default_web_search",defaultWeb).put("default_deep_research",defaultResearch).put("default_thinking",defaultThinking))})
         Spacer(Modifier.height(22.dp));HorizontalDivider(color=Hairline);Spacer(Modifier.height(14.dp))
         Surface(Modifier.fillMaxWidth().clickable(onClick=onConnection),color=Panel,shape=RoundedCornerShape(16.dp),border=BorderStroke(1.dp,Hairline)){
             Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.Wifi,null,tint=Mint,modifier=Modifier.size(24.dp));Spacer(Modifier.width(14.dp));Column(Modifier.weight(1f)){Text("اتصال و شبکه",color=InkText,fontWeight=FontWeight.SemiBold);Text("نشانی Backend و آزمایش اتصال",color=Muted,fontSize=11.sp)};Icon(Icons.Default.ChevronRight,null,tint=Muted)}
