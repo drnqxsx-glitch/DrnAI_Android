@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Base64
+import android.graphics.BitmapFactory
 import android.app.Activity
 import android.speech.RecognizerIntent
 import android.os.Bundle
@@ -30,6 +32,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.*
 import androidx.security.crypto.EncryptedSharedPreferences
@@ -308,7 +312,6 @@ private fun DrnApp(context:Context){
                             val result=withContext(Dispatchers.IO){api.call("/chat","POST",JSONObject().put("text",text).put("model",selectedModel).put("conversation_id",conversationId).put("web_search",webSearch).put("deep_research",deepResearch).put("thinking",thinking).put("attachments",attachmentIds))}
                             messages=messages+ChatLine(false,result.optString("answer"));attachments=emptyList();notice="هزینه واقعی پاسخ: "+result.optDouble("wallet_charged")+" توکن Drn";refreshMe();refreshChats()
                         }},
-                        onImage={page="image"},onHistory={page="history"},
                         onVoice={
                             val intent=Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply{
                                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -453,7 +456,7 @@ private fun SettingsHubScreen(onAppearance:()->Unit,onConnection:()->Unit,onBack
             IconButton(onClick=onBack){Icon(Icons.Default.ArrowBack,null,tint=InkText)}
             Text("تنظیمات",color=InkText,fontSize=23.sp,fontWeight=FontWeight.Bold)
         }
-        Text("شخصی‌سازی و مدیریت برنامه",color=Muted,fontSize=12.sp,modifier=Modifier.padding(start=8.dp,bottom=16.dp))
+        Text("مدیریت اتصال برنامه به سرور",color=Muted,fontSize=12.sp,modifier=Modifier.padding(start=8.dp,bottom=16.dp))
         Surface(Modifier.fillMaxWidth().clickable(onClick=onAppearance),color=Panel,shape=RoundedCornerShape(16.dp),border=BorderStroke(1.dp,Hairline)){
             Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically){
                 Icon(Icons.Default.Palette,null,tint=Mint,modifier=Modifier.size(24.dp))
@@ -479,7 +482,7 @@ private fun SettingsHubScreen(onAppearance:()->Unit,onConnection:()->Unit,onBack
         }
         Spacer(Modifier.height(18.dp))
         Text("نسخه برنامه",color=Muted,fontSize=11.sp)
-        Text("Drn AI Android 3.8.1",color=InkText,fontSize=14.sp,modifier=Modifier.padding(top=5.dp))
+        Text("Drn AI Android 3.8.4",color=InkText,fontSize=14.sp,modifier=Modifier.padding(top=5.dp))
     }
 }
 
@@ -496,7 +499,7 @@ private fun AppearanceScreen(onBack:()->Unit){
                 Row(verticalAlignment=Alignment.CenterVertically){
                     Box(Modifier.size(12.dp).clip(CircleShape).background(Mint))
                     Spacer(Modifier.width(9.dp))
-                    Text("Midnight",color=Color(0xFFF3F7FA),fontWeight=FontWeight.Bold,fontSize=16.sp)
+                    Text("شبانه",color=Color(0xFFF3F7FA),fontWeight=FontWeight.Bold,fontSize=16.sp)
                     Spacer(Modifier.weight(1f))
                     Text("فعال",color=Mint,fontSize=11.sp,fontWeight=FontWeight.Bold)
                 }
@@ -514,7 +517,7 @@ private fun AppearanceScreen(onBack:()->Unit){
         Row(Modifier.fillMaxWidth().padding(top=10.dp),verticalAlignment=Alignment.CenterVertically){
             Box(Modifier.size(28.dp).clip(CircleShape).background(Mint))
             Spacer(Modifier.width(10.dp))
-            Text("Teal · #2DD4BF",color=InkText,fontSize=13.sp)
+            Text("فیروزه‌ای · #2DD4BF",color=InkText,fontSize=13.sp)
             Spacer(Modifier.weight(1f))
             Icon(Icons.Default.CheckCircle,null,tint=Mint)
         }
@@ -522,11 +525,11 @@ private fun AppearanceScreen(onBack:()->Unit){
         Text("تراکم رابط",color=InkText,fontWeight=FontWeight.SemiBold)
         Surface(Modifier.fillMaxWidth().padding(top=9.dp),color=Panel,shape=RoundedCornerShape(14.dp)){
             Column(Modifier.padding(14.dp)){
-                Text("Balanced",color=Mint,fontWeight=FontWeight.Bold)
+                Text("متعادل",color=Mint,fontWeight=FontWeight.Bold)
                 Text("فاصله‌گذاری متعادل، متن خوانا و دسترسی راحت به کنترل‌ها.",color=Muted,fontSize=12.sp,modifier=Modifier.padding(top=4.dp))
             }
         }
-        Text("این نسخه از تم Midnight، رنگ Teal و تراکم Balanced استفاده می‌کند. گزینه‌های تم دیگر تا زمان تکمیل و تست، نمایش داده نمی‌شوند.",color=Muted,fontSize=11.sp,lineHeight=18.sp,modifier=Modifier.padding(top=16.dp))
+        Text("این نسخه از تم شبانه و رنگ فیروزه‌ای استفاده می‌کند. گزینه‌های غیرفعال نمایش داده نمی‌شوند.",color=Muted,fontSize=11.sp,lineHeight=18.sp,modifier=Modifier.padding(top=16.dp))
     }
 }
 
@@ -545,8 +548,10 @@ private fun AppearanceScreen(onBack:()->Unit){
 @Composable private fun LabelText(value:String){Text(value,color=Muted,fontSize=12.sp,modifier=Modifier.padding(bottom=6.dp))}
 @Composable private fun InputField(value:String,onChange:(String)->Unit,hint:String,keyboard:KeyboardType){
     Surface(Modifier.fillMaxWidth(),color=Panel,shape=RoundedCornerShape(13.dp),border=BorderStroke(1.dp,Hairline)){
-        BasicTextField(value,onChange,Modifier.fillMaxWidth().padding(14.dp),textStyle=androidx.compose.ui.text.TextStyle(color=InkText,fontSize=14.sp),
-            keyboardOptions=KeyboardOptions(keyboardType=keyboard),decorationBox={inner->Box{if(value.isEmpty())Text(hint,color=Muted);inner()}})
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr){
+            BasicTextField(value,onChange,Modifier.fillMaxWidth().padding(14.dp),textStyle=androidx.compose.ui.text.TextStyle(color=InkText,fontSize=14.sp),
+                keyboardOptions=KeyboardOptions(keyboardType=keyboard),decorationBox={inner->Box{if(value.isEmpty())Text(hint,color=Muted);inner()}})
+        }
     }
 }
 @Composable private fun PrimaryButton(label:String,busy:Boolean,onClick:()->Unit,enabled:Boolean=true){
@@ -574,7 +579,7 @@ private fun AppearanceScreen(onBack:()->Unit){
 }
 @Composable private fun ChatScreen(messages:List<ChatLine>,prompt:String,onPrompt:(String)->Unit,attachments:List<AttachmentOption>,onAttach:()->Unit,onRemoveAttachment:(AttachmentOption)->Unit,models:List<ModelOption>,selected:String,onModel:(String)->Unit,plan:String,
     web:Boolean,onWeb:(Boolean)->Unit,research:Boolean,onResearch:(Boolean)->Unit,thinking:Boolean,onThinking:(Boolean)->Unit,busy:Boolean,
-    onSend:()->Unit,onImage:()->Unit,onHistory:()->Unit,onVoice:()->Unit){
+    onSend:()->Unit,onVoice:()->Unit){
     var menu by remember{mutableStateOf(false)}
     val clipboard=LocalClipboardManager.current
     Column(Modifier.fillMaxSize().padding(horizontal=16.dp)){
@@ -676,9 +681,8 @@ private fun AppearanceScreen(onBack:()->Unit){
                     }
                 }
                 Row(verticalAlignment=Alignment.CenterVertically){
-                    IconButton(onClick=onAttach,enabled=!busy&&attachments.size<4){Icon(Icons.Default.AttachFile,null,tint=if(attachments.size<4)Muted else Hairline)}
+                    TextButton(onClick=onAttach,enabled=!busy&&attachments.size<4,contentPadding=PaddingValues(horizontal=4.dp,vertical=0.dp)){Icon(Icons.Default.AttachFile,null,tint=if(attachments.size<4)Muted else Hairline,modifier=Modifier.size(17.dp));Spacer(Modifier.width(4.dp));Text("افزودن فایل",color=Muted,fontSize=10.sp)}
                     IconButton(onClick=onVoice){Icon(Icons.Default.Mic,null,tint=Muted)}
-                    Text("ابزارها",color=Muted,fontSize=11.sp)
                     Spacer(Modifier.weight(1f))
                     Text(if(busy)"در حال پردازش" else "ارسال",color=Muted,fontSize=10.sp,modifier=Modifier.padding(end=7.dp))
                     IconButton(onClick=onSend,enabled=prompt.isNotBlank()&&!busy,modifier=Modifier.size(39.dp).clip(CircleShape).background(if(prompt.isNotBlank()&&!busy)Mint else Panel2)){
