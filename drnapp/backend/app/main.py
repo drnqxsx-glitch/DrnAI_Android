@@ -19,7 +19,7 @@ OTP_TTL=int(os.getenv("OTP_TTL_SECONDS","300"))
 SESSION_DAYS=int(os.getenv("SESSION_TTL_DAYS","30"))
 import drn_bot_core as core
 
-app=FastAPI(title="Drn AI API",version="3.8.0")
+app=FastAPI(title="Drn AI API",version="3.8.4")
 app.add_middleware(CORSMiddleware,allow_origins=[x.strip() for x in os.getenv("CORS_ORIGINS","").split(",") if x.strip()],allow_credentials=False,allow_methods=["GET","POST","PATCH","DELETE"],allow_headers=["Authorization","Content-Type"])
 
 class PhoneIn(BaseModel): phone:str=Field(min_length=8,max_length=20)
@@ -85,7 +85,7 @@ def startup():
     if os.getenv("APP_ENV","development")=="production" and OTP_MODE=="console": raise RuntimeError("OTP_MODE=console در production ممنوع است.")
     core.init_db(); core.init_lang_db(); core.init_admin_db(); init_schema()
 @app.get("/health")
-def health(): return {"ok":True,"version":"3.8.0","core_version":core.BOT_VERSION}
+def health(): return {"ok":True,"version":"3.8.4","core_version":core.BOT_VERSION}
 @app.post("/auth/telegram-login")
 def telegram_login(req:PairIn):
     """Create an Android session directly from the one-time /app_pair code."""
