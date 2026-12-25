@@ -2,7 +2,7 @@ name: Drn AI Android 3.8.4
 
 on:
   push:
-    branches: ["android-app-v1", "upgrade/drn-ai-3.8.0", "upgrade/drn-ai-3.8.1-ui", "upgrade/drn-ai-3.8.2-ui", "upgrade/drn-ai-3.8.4-ux"]
+    branches: ["android-app-v1", "upgrade/drn-ai-3.8.0", "upgrade/drn-ai-3.8.1-ui", "upgrade/drn-ai-3.8.2-ui", "upgrade/drn-ai-3.8.4-rtl-files"]
     tags: ["v*.*.*"]
   workflow_dispatch:
 
