@@ -40,6 +40,7 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
@@ -211,8 +212,9 @@ private fun DrnApp(context:Context){
         }
         if(imageModels.none{it.id==selectedImageModel&&it.allowed}) selectedImageModel=imageModels.firstOrNull{it.allowed}?.id.orEmpty()
     }
-    suspend fun refreshChats(){
-        val obj=withContext(Dispatchers.IO){api.call("/chats/search")}
+    suspend fun refreshChats(query:String=""){
+        val path=if(query.isBlank())"/chats/search" else "/chats/search?q="+Uri.encode(query)
+        val obj=withContext(Dispatchers.IO){api.call(path)}
         val arr=obj.optJSONArray("items")?:JSONArray()
         chats=(0 until arr.length()).mapNotNull{arr.optJSONObject(it)}
     }
@@ -293,7 +295,7 @@ private fun DrnApp(context:Context){
                         onOpen={if(paymentUrl.isNotBlank())context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(paymentUrl)))},
                         onSubmit={task{withContext(Dispatchers.IO){api.call("/payments/$invoiceId/submit","POST")};notice="پرداخت برای بررسی ثبت شد."}}
                     )
-                    "history"->HistoryScreen(chats,busy,{task{refreshChats()}},{id->task{loadChat(id);page="chat"}},{task{val o=withContext(Dispatchers.IO){api.call("/chats","POST")};conversationId=o.optLong("id");messages=emptyList();page="chat"}},{id,p->task{withContext(Dispatchers.IO){api.call("/chats/$id","PATCH",JSONObject().put("pinned",p))};refreshChats()}},{id,f->task{withContext(Dispatchers.IO){api.call("/chats/$id","PATCH",JSONObject().put("folder",f))};refreshChats()}})
+                    "history"->HistoryScreen(chats,busy,{task{refreshChats()}},{q->scope.launch{delay(350);try{refreshChats(q)}catch(e:Exception){error=e.message?:"جستجو ناموفق بود"}}},{id->task{loadChat(id);page="chat"}},{task{val o=withContext(Dispatchers.IO){api.call("/chats","POST")};conversationId=o.optLong("id");messages=emptyList();page="chat"}},{id,p->task{withContext(Dispatchers.IO){api.call("/chats/$id","PATCH",JSONObject().put("pinned",p))};refreshChats()}},{id,f->task{withContext(Dispatchers.IO){api.call("/chats/$id","PATCH",JSONObject().put("folder",f))};refreshChats()}})
                     "image"->ImageStudioScreen(imageModels,selectedImageModel,{selectedImageModel=it},imagePrompt,{imagePrompt=it},imageResult,busy){
                         task{
                             val obj=withContext(Dispatchers.IO){api.call("/images/generate","POST",JSONObject().put("prompt",imagePrompt).put("model",selectedImageModel))}
@@ -676,10 +678,11 @@ private fun SettingsHubScreen(onConnection:()->Unit,onBack:()->Unit){
         }
     }
 }
-@Composable private fun HistoryScreen(chats:List<JSONObject>,busy:Boolean,onRefresh:()->Unit,onSelect:(Long)->Unit,onNew:()->Unit,onPin:(Long,Boolean)->Unit,onFolder:(Long,String)->Unit){
+@Composable private fun HistoryScreen(chats:List<JSONObject>,busy:Boolean,onRefresh:()->Unit,onSearch:(String)->Unit,onSelect:(Long)->Unit,onNew:()->Unit,onPin:(Long,Boolean)->Unit,onFolder:(Long,String)->Unit){
     var query by remember{mutableStateOf("")}
     var folderTarget by remember{mutableStateOf(0L)}
     var folderName by remember{mutableStateOf("")}
+    LaunchedEffect(query){delay(300);onSearch(query)}
     val filtered=chats.filter{it.optString("title").contains(query,true)||it.optString("preview").contains(query,true)}
     Column(Modifier.fillMaxSize().padding(horizontal=16.dp,vertical=10.dp)){
         Row(verticalAlignment=Alignment.CenterVertically){
