@@ -586,7 +586,7 @@ private fun AppearanceScreen(onBack:()->Unit){
         Column(Modifier.padding(14.dp)){Text(title,color=Muted,fontSize=11.sp);Text(value,color=InkText,fontSize=19.sp,fontWeight=FontWeight.Bold,modifier=Modifier.padding(vertical=5.dp));Text(note,color=Muted,fontSize=11.sp)}
     }
 }
-@Composable private fun SettingsScreen(base:String,onBase:(String)->Unit,onRefresh:()->Unit){
+@Composable private fun SettingsConnectionScreen(base:String,onBase:(String)->Unit,onRefresh:()->Unit){
     Column(Modifier.fillMaxSize().padding(18.dp)){
         Text("تنظیمات اتصال",color=InkText,fontSize=23.sp,fontWeight=FontWeight.Bold);Spacer(Modifier.height(14.dp))
         LabelText("آدرس HTTPS سرور Drn AI");InputField(base,onBase,"https://your-api-domain.com",KeyboardType.Uri)
