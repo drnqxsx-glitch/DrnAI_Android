@@ -1,9 +1,14 @@
 package ai.drn.app
 
 import android.content.Context
+import android.content.Intent
+import android.app.Activity
+import android.speech.RecognizerIntent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -96,6 +101,12 @@ private fun DrnApp(context:Context){
     val store=remember{SecureStore(context)}
     val api=remember{DrnApi(store)}
     val scope=rememberCoroutineScope()
+    val voiceLauncher=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){ result ->
+        if(result.resultCode==Activity.RESULT_OK){
+            val spoken=result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
+            if(spoken.isNotBlank()) prompt=listOf(prompt.trim(),spoken).filter{it.isNotBlank()}.joinToString(" ")
+        }
+    }
     var apiBase by remember{mutableStateOf(api.base().ifBlank{"http://127.0.0.1:8765"})}
     var logged by remember{mutableStateOf(api.token().isNotBlank())}
     var linked by remember{mutableStateOf(false)}
@@ -229,7 +240,15 @@ private fun DrnApp(context:Context){
                             val result=withContext(Dispatchers.IO){api.call("/chat","POST",JSONObject().put("text",text).put("model",selectedModel).put("conversation_id",conversationId).put("web_search",webSearch).put("deep_research",deepResearch).put("thinking",thinking))}
                             messages=messages+ChatLine(false,result.optString("answer"));refreshMe();refreshChats()
                         }},
-                        onImage={page="image"},onHistory={page="history"}
+                        onImage={page="image"},onHistory={page="history"},
+                        onVoice={
+                            val intent=Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply{
+                                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                putExtra(RecognizerIntent.EXTRA_LANGUAGE,"fa-IR")
+                                putExtra(RecognizerIntent.EXTRA_PROMPT,"با Drn AI صحبت کن")
+                            }
+                            try{voiceLauncher.launch(intent)}catch(_:Exception){error="سرویس تشخیص گفتار روی این دستگاه در دسترس نیست."}
+                        }
                     )
                 }
             }
@@ -289,7 +308,7 @@ private fun DrnApp(context:Context){
 }
 @Composable private fun ChatScreen(messages:List<ChatLine>,prompt:String,onPrompt:(String)->Unit,models:List<ModelOption>,selected:String,onModel:(String)->Unit,plan:String,
     web:Boolean,onWeb:(Boolean)->Unit,research:Boolean,onResearch:(Boolean)->Unit,thinking:Boolean,onThinking:(Boolean)->Unit,busy:Boolean,
-    onSend:()->Unit,onImage:()->Unit,onHistory:()->Unit){
+    onSend:()->Unit,onImage:()->Unit,onHistory:()->Unit,onVoice:()->Unit){
     var menu by remember{mutableStateOf(false)}
     Column(Modifier.fillMaxSize().padding(horizontal=14.dp)){
         Row(Modifier.fillMaxWidth().padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
@@ -322,6 +341,7 @@ private fun DrnApp(context:Context){
                     textStyle=androidx.compose.ui.text.TextStyle(color=InkText,fontSize=14.sp),
                     decorationBox={inner->Box{if(prompt.isEmpty())Text("پیامت را برای Drn AI بنویس...",color=Muted);inner()}})
                 Row(verticalAlignment=Alignment.CenterVertically){
+                    TextButton(onClick=onVoice){Icon(Icons.Default.Mic,null,tint=Mint);Text("صدا",color=Muted)}
                     TextButton(onClick=onImage){Icon(Icons.Default.Image,null,tint=Mint);Text("تصویر",color=Muted)}
                     TextButton(onClick=onHistory){Icon(Icons.Default.History,null,tint=Muted);Text("تاریخچه",color=Muted)}
                     Spacer(Modifier.weight(1f))
