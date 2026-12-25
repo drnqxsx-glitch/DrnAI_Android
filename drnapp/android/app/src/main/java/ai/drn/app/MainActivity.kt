@@ -145,6 +145,10 @@ private fun DrnApp(context:Context){
     var notice by remember{mutableStateOf("")}
     var plan by remember{mutableStateOf("free")}
     var balance by remember{mutableStateOf(0.0)}
+    var textUsed by remember{mutableStateOf(0)}
+    var textLimit by remember{mutableStateOf(0)}
+    var imageUsed by remember{mutableStateOf(0)}
+    var imageLimit by remember{mutableStateOf(0)}
     var expiry by remember{mutableStateOf("")}
     var models by remember{mutableStateOf(emptyList<ModelOption>())}
     var imageModels by remember{mutableStateOf(emptyList<ModelOption>())}
@@ -198,6 +202,11 @@ private fun DrnApp(context:Context){
         val obj=withContext(Dispatchers.IO){api.call("/me")}
         plan=obj.optString("plan","free")
         balance=obj.optJSONObject("wallet")?.optDouble("balance",0.0)?:0.0
+        val usage=obj.optJSONObject("usage")
+        textUsed=usage?.optInt("text_used",0)?:0
+        textLimit=usage?.optInt("text_limit",0)?:0
+        imageUsed=usage?.optInt("image_used",0)?:0
+        imageLimit=usage?.optInt("image_limit",0)?:0
         expiry=obj.optString("expires_at","")
         linked=obj.optBoolean("telegram_linked",false)
     }
@@ -275,7 +284,7 @@ private fun DrnApp(context:Context){
                     }
                 }
                 else->when(page){
-                    "account"->AccountScreen(plan,balance,expiry,{page="plans"},{page="settings"}){
+                    "account"->AccountScreen(plan,balance,expiry,textUsed,textLimit,imageUsed,imageLimit,{page="plans"},{page="settings"}){
                         task{withContext(Dispatchers.IO){api.call("/auth/logout","POST")};api.clearToken();logged=false;linked=false}
                     }
                     "settings"->SettingsHubScreen(onConnection={page="connection"},onBack={page="account"})
@@ -437,7 +446,7 @@ private fun DrnDrawerContent(
         )
         NavigationDrawerItem(
             label={Text("تنظیمات",fontSize=14.sp)},
-            selected=page=="settings"||page=="appearance"||page=="connection",
+            selected=page=="settings"||page=="connection",
             onClick={onNavigate("settings")},
             icon={Icon(Icons.Default.Settings,null)},
             colors=NavigationDrawerItemDefaults.colors(
@@ -638,10 +647,12 @@ private fun SettingsHubScreen(onConnection:()->Unit,onBack:()->Unit){
         }
     }
 }
-@Composable private fun AccountScreen(plan:String,balance:Double,expiry:String,onPlans:()->Unit,onSettings:()->Unit,onLogout:()->Unit){
+@Composable private fun AccountScreen(plan:String,balance:Double,expiry:String,textUsed:Int,textLimit:Int,imageUsed:Int,imageLimit:Int,onPlans:()->Unit,onSettings:()->Unit,onLogout:()->Unit){
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp)){
         Text("حساب کاربری",color=InkText,fontSize=23.sp,fontWeight=FontWeight.Bold);Spacer(Modifier.height(12.dp))
         InfoCard("پلن فعال",planLabel(plan),"اعتبار تا: ${expiry.take(10).ifBlank{"—"}}")
+        Spacer(Modifier.height(9.dp));InfoCard("مصرف پیام امروز","$textUsed از $textLimit","سهمیه روزانه گفت‌وگوی متنی")
+        Spacer(Modifier.height(9.dp));InfoCard("مصرف تصویر امروز","$imageUsed از $imageLimit","سهمیه روزانه تولید تصویر")
         Spacer(Modifier.height(9.dp));InfoCard("کیف پول Drn","${"%.1f".format(balance)} توکن","هزینه مدل‌های پولی جداگانه از کیف پول کسر می‌شود.")
         Spacer(Modifier.height(18.dp));PrimaryButton("مشاهده اشتراک‌ها",false,onPlans);Spacer(Modifier.height(8.dp));PrimaryButton("تنظیمات اتصال",false,onSettings);Spacer(Modifier.height(8.dp));PrimaryButton("خروج از حساب",false,onLogout)
     }
