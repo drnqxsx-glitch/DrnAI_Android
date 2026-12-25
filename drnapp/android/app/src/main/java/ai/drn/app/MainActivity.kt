@@ -174,6 +174,7 @@ private fun DrnApp(context:Context){
     var messages by remember{mutableStateOf(emptyList<ChatLine>())}
     var prompt by remember{mutableStateOf("")}
     var attachments by remember{mutableStateOf(emptyList<AttachmentOption>())}
+    var voiceLanguage by remember{mutableStateOf("fa-IR")}
     val voiceLauncher=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){ result ->
         if(result.resultCode==Activity.RESULT_OK){
             val spoken=result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
@@ -183,7 +184,6 @@ private fun DrnApp(context:Context){
     var webSearch by remember{mutableStateOf(false)}
     var deepResearch by remember{mutableStateOf(false)}
     var thinking by remember{mutableStateOf(false)}
-    var voiceLanguage by remember{mutableStateOf("fa-IR")}
     var imagePrompt by remember{mutableStateOf("")}
     var imageResult by remember{mutableStateOf("")}
     var planItems by remember{mutableStateOf(emptyList<PlanOption>())}
