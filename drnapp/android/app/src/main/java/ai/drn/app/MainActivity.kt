@@ -257,7 +257,7 @@ private fun DrnApp(context:Context){
             Header(
                 show=logged&&linked,
                 onMenu={scope.launch{drawerState.open()}},
-                onNew={task{val obj=withContext(Dispatchers.IO){api.call("/chats","POST")};conversationId=obj.optLong("id");messages=emptyList();page="chat"}}
+                onNew={task{val obj=withContext(Dispatchers.IO){api.call("/chats","POST")};conversationId=obj.optLong("id");messages=emptyList();attachments=emptyList();page="chat"}}
             )
             when{
                 !logged->LoginScreen(apiBase,{apiBase=it;api.setBase(it)},pairCode,{pairCode=it.filter(Char::isDigit).take(8)},busy){
@@ -297,7 +297,7 @@ private fun DrnApp(context:Context){
                         onOpen={if(paymentUrl.isNotBlank())context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(paymentUrl)))},
                         onSubmit={task{withContext(Dispatchers.IO){api.call("/payments/$invoiceId/submit","POST")};notice="پرداخت برای بررسی ثبت شد."}}
                     )
-                    "history"->HistoryScreen(chats,busy,{task{refreshChats()}},{q->scope.launch{delay(350);try{refreshChats(q)}catch(e:Exception){error=e.message?:"جستجو ناموفق بود"}}},{id->task{loadChat(id);page="chat"}},{task{val o=withContext(Dispatchers.IO){api.call("/chats","POST")};conversationId=o.optLong("id");messages=emptyList();page="chat"}},{id,p->task{withContext(Dispatchers.IO){api.call("/chats/$id","PATCH",JSONObject().put("pinned",p))};refreshChats()}},{id,f->task{withContext(Dispatchers.IO){api.call("/chats/$id","PATCH",JSONObject().put("folder",f))};refreshChats()}},{id->task{withContext(Dispatchers.IO){api.call("/chats/$id","DELETE")};refreshChats()}})
+                    "history"->HistoryScreen(chats,busy,{task{refreshChats()}},{q->scope.launch{delay(350);try{refreshChats(q)}catch(e:Exception){error=e.message?:"جستجو ناموفق بود"}}},{id->task{loadChat(id);page="chat"}},{task{val o=withContext(Dispatchers.IO){api.call("/chats","POST")};conversationId=o.optLong("id");messages=emptyList();attachments=emptyList();page="chat"}},{id,p->task{withContext(Dispatchers.IO){api.call("/chats/$id","PATCH",JSONObject().put("pinned",p))};refreshChats()}},{id,f->task{withContext(Dispatchers.IO){api.call("/chats/$id","PATCH",JSONObject().put("folder",f))};refreshChats()}},{id->task{withContext(Dispatchers.IO){api.call("/chats/$id","DELETE")};refreshChats()}})
                     "image"->ImageStudioScreen(imageModels,selectedImageModel,{selectedImageModel=it},imagePrompt,{imagePrompt=it},imageResult,busy){
                         task{
                             val obj=withContext(Dispatchers.IO){api.call("/images/generate","POST",JSONObject().put("prompt",imagePrompt).put("model",selectedImageModel))}
