@@ -20,7 +20,7 @@ SESSION_DAYS=int(os.getenv("SESSION_TTL_DAYS","30"))
 import drn_bot_core as core
 
 app=FastAPI(title="Drn AI API",version="3.8.0")
-app.add_middleware(CORSMiddleware,allow_origins=[x.strip() for x in os.getenv("CORS_ORIGINS","").split(",") if x.strip()],allow_credentials=False,allow_methods=["GET","POST","DELETE"],allow_headers=["Authorization","Content-Type"])
+app.add_middleware(CORSMiddleware,allow_origins=[x.strip() for x in os.getenv("CORS_ORIGINS","").split(",") if x.strip()],allow_credentials=False,allow_methods=["GET","POST","PATCH","DELETE"],allow_headers=["Authorization","Content-Type"])
 
 class PhoneIn(BaseModel): phone:str=Field(min_length=8,max_length=20)
 class VerifyIn(BaseModel): phone:str; code:str=Field(min_length=6,max_length=8)
