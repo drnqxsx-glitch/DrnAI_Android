@@ -16,6 +16,8 @@
 - Custom instructions (up to 3,000 characters).
 - Response style: balanced, concise, detailed, professional or creative.
 - Response language: automatic, Persian or English.
+- Voice input language: Persian or English (US).
+- Default conversation modes: Web Search, Deep Research and Thinking; the backend still enforces plan entitlements.
 - Preferences are stored per Telegram-linked account in the backend database and injected into future model requests.
 - Backend connection settings remain available separately.
 
