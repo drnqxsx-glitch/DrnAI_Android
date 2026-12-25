@@ -15,7 +15,8 @@ class MessageEdit(BaseModel):
 
 class PreferencesIn(BaseModel):
     custom_instructions: str = Field(default='', max_length=3000)
-    response_style: str = Field(default='balanced', pattern='^(balanced|concise|detailed|professional|creative)
+    response_style: str = Field(default='balanced', max_length=20)
+    response_language: str = Field(default='auto', max_length=10)
 @router.on_event('startup')
 def migrate_chat_metadata():
     with db() as c:
@@ -115,6 +116,8 @@ def get_preferences(uid: int = Depends(auth)):
 
 @router.put('/settings')
 def save_preferences(req: PreferencesIn, uid: int = Depends(auth)):
+    if req.response_style not in {'balanced','concise','detailed','professional','creative'} or req.response_language not in {'auto','fa','en'}:
+        raise HTTPException(400, 'تنظیمات پاسخ نامعتبر است.')
     with db() as c:
         c.execute('''INSERT INTO app_user_preferences(user_id,custom_instructions,response_style,response_language,updated_at) VALUES(?,?,?,?,?)
             ON CONFLICT(user_id) DO UPDATE SET custom_instructions=excluded.custom_instructions,response_style=excluded.response_style,response_language=excluded.response_language,updated_at=excluded.updated_at''',
