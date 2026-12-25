@@ -997,7 +997,8 @@ L10N = {
         "cost_msg_footer": "\n\n💰 Message cost: {cost} tokens | Balance: {bal} tokens",
         "cost_img_footer": "💰 Image cost: {cost} tokens | Balance: {bal} tokens",
         "web_sources": "\n\n🌐 <b>Web Search Sources:</b>",
-        "img_done_caption": "✅ Image generated\nModel: {model}",        "img_wait_paid": "⏳ Image request sent; please wait...",
+        "img_done_caption": "✅ Image generated\nModel: {model}",
+        "img_wait_paid": "⏳ Image request sent; please wait...",
         "img_wait_free": "⏳ Free image request queued; waiting for worker...",
         "img_err_refund": "⚠️ Image error; reserved balance refunded:\n{err}",
         "img_free_cooldown": "⏱ Free image generation has a {cd}s cooldown; try again in {left}s.",
@@ -1996,7 +1997,8 @@ async def diagnostics_text():
     lines = ["<b>آزمایش 🔎 ارتباط با سرویس‌ها</b>", "", "این آزمایش فقط بررسی می‌کند ربات می‌تواند به آدرس سرویس وصل شود؛ موجودی، سهمیه یا امکان انجام همه نوع درخواست را تضمین نمی‌کند.", ""]
     for key in ("apillmfree", "inferway", "kitani", "horde"):
         label = "AI Horde" if key == "horde" else PROVIDERS[key]["label"]
-        state, ms = await check_service_connection(key)        timing = f" · {ms} ms" if ms is not None else ""
+        state, ms = await check_service_connection(key)
+        timing = f" · {ms} ms" if ms is not None else ""
         lines.append(f"{label}: {state}{timing}")
     lines.extend(["", "این تست اتصال API را می‌سنجد؛ موجودی مالی را بررسی نمی‌کند."])
     return "\n".join(lines)
@@ -2995,7 +2997,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 NSFW_PROMPT_TERMS = re.compile(
     r"\b(nsfw|nude|nudes|nudity|naked| topless|bottomless|explicit|porn|porno|pornography|hentai|"
     r"sexually explicit|sexual content|erotic|erotica|fetish|genitals|penis|vagina|vulva|"
-    r"breasts exposed|nipples?|areola|orgasm|masturbat(?:e|ion)|blowjob|handjob|cum(?:shot)?|"    r"性交|xxx|adult content)\b"
+    r"breasts exposed|nipples?|areola|orgasm|masturbat(?:e|ion)|blowjob|handjob|cum(?:shot)?|"
+    r"性交|xxx|adult content)\b"
     r"|\u0646\u0648\u062f|\u0628\u0631\u0647\u0646\u0647|\u0633\u06a9\u0633\u06cc|\u067e\u0648\u0631\u0646"
     r"|\u062c\u0646\u0633\u06cc|\u0627\u0646\u062f\u0627\u0645 \u062c\u0646\u0633\u06cc|"
     r"\u0622\u0645\u06cc\u0632\u0634|\u0627\u0631\u062a\u06cc\u06a9|\u062a\u0648\u0644\u06cc\u062f \u0645\u062d\u062a\u0648\u0627\u06cc \u0628\u0632\u0631\u06af\u0633\u0627\u0644",
@@ -3994,7 +3997,8 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
     elif action.startswith("kaya_model_page:"):
         try:
-            page = int(action.rsplit(":", 1)[1])        except ValueError:
+            page = int(action.rsplit(":", 1)[1])
+        except ValueError:
             page = 0
         ws_mode = context.user_data.get("paid_web_search_mode", "auto")
         context.user_data["_user_id"] = user_id
@@ -4993,7 +4997,8 @@ async def _handle_text_impl(update: Update, context: ContextTypes.DEFAULT_TYPE):
     lang = get_user_lang(user_id, context)
     prompt = (update.message.text or "").strip()
     uploaded_document_text = context.user_data.pop("_document_text", "")
-    if uploaded_document_text:        prompt = (prompt + "\n\n" + uploaded_document_text).strip()
+    if uploaded_document_text:
+        prompt = (prompt + "\n\n" + uploaded_document_text).strip()
     if not prompt:
         return
     if mode == "text" and subscription_nsfw_locked(user_id, "text") and nsfw_text_detected(prompt):
@@ -5992,7 +5997,8 @@ def _admin_subscription_list(page=0, lang="fa"):
     if page: nav.append(InlineKeyboardButton("⬅️ قبلی" if lang!="en" else "⬅️ Previous",callback_data=f"admin:subs:page:{page-1}"))
     if offset+size<total: nav.append(InlineKeyboardButton("بعدی ➡️" if lang!="en" else "Next ➡️",callback_data=f"admin:subs:page:{page+1}"))
     if nav: buttons.append(nav)
-    buttons.append([InlineKeyboardButton("↩️ پنل مدیریت" if lang!="en" else "↩️ Admin panel",callback_data="admin:refresh")])    title=(f"👑 <b>Subscription management</b>\nUsers: {total}\nPage: {page+1}" if lang=="en" else f"👑 <b>مدیریت اشتراک کاربران</b>\nتعداد کاربران: {total}\nصفحه: {page+1}")
+    buttons.append([InlineKeyboardButton("↩️ پنل مدیریت" if lang!="en" else "↩️ Admin panel",callback_data="admin:refresh")])
+    title=(f"👑 <b>Subscription management</b>\nUsers: {total}\nPage: {page+1}" if lang=="en" else f"👑 <b>مدیریت اشتراک کاربران</b>\nتعداد کاربران: {total}\nصفحه: {page+1}")
     return title,InlineKeyboardMarkup(buttons)
 
 
@@ -6991,7 +6997,8 @@ async def sync_kaya_catalog(force=False):
                       f"cards={len(catalog_ids)}; advertised={advertised_total or 'unknown'}; "
                       f"target_matches={len(target_catalog_ids)}/8; "
                       f"target_text_priced={len(parsed)}/8; target_image_cards={len(image_card_texts)}/3; "
-                      f"target_image_catalog_or_usage_priced={len(image_parsed)}/3; "                      f"image_usage_samples=" + ",".join(f"{k}:{v}" for k, v in sorted(image_usage_counts.items())) + "; "
+                      f"target_image_catalog_or_usage_priced={len(image_parsed)}/3; "
+                      f"image_usage_samples=" + ",".join(f"{k}:{v}" for k, v in sorted(image_usage_counts.items())) + "; "
                       f"verified_inline_image_samples=" + ",".join(f"{k}:{v:.6f}" for k, v in sorted(verified_inline_samples.items())) + "; "
                       f"missing_text={','.join(missing_text) or 'none'}; "
                       f"missing_image_catalog_price={','.join(missing_image) or 'none'}; "
