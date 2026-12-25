@@ -96,8 +96,20 @@ private class DrnApi(private val store:SecureStore){
             if(cursor.moveToFirst()) filename=cursor.getString(0)?:filename
         }
         val mime=resolver.getType(uri)?: "application/octet-stream"
-        val bytes=resolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IllegalStateException("خواندن فایل انتخاب‌شده ممکن نشد.")
-        if(bytes.size>15*1024*1024) throw IllegalStateException("حداکثر حجم هر فایل ۱۵ مگابایت است.")
+        val bytes=resolver.openInputStream(uri)?.use { input ->
+            java.io.ByteArrayOutputStream().use { output ->
+                val buffer=ByteArray(8192)
+                var total=0
+                while(true){
+                    val count=input.read(buffer)
+                    if(count<0) break
+                    total+=count
+                    if(total>15*1024*1024) throw IllegalStateException("حداکثر حجم هر فایل ۱۵ مگابایت است.")
+                    output.write(buffer,0,count)
+                }
+                output.toByteArray()
+            }
+        } ?: throw IllegalStateException("خواندن فایل انتخاب‌شده ممکن نشد.")
         val body=MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart("file",filename,bytes.toRequestBody(mime.toMediaType())).build()
         val request=Request.Builder().url(base()+"/files?conversation_id="+conversationId)
