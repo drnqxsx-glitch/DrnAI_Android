@@ -32,6 +32,7 @@ class ChatIn(BaseModel):
     web_search:bool=False
     deep_research:bool=False
     thinking:bool=False
+    attachments:list[str]=Field(default_factory=list, max_length=4)
 class PurchaseIn(BaseModel): plan:str=Field(pattern="^(go|plus|pro|max)$")
 class ImageIn(BaseModel): prompt:str=Field(min_length=3,max_length=4000); model:str
 
@@ -229,6 +230,9 @@ async def make_messages(uid,cid,prompt,req):
             if len(hits)>=12: break
     elif req.web_search: hits=await core.perform_paid_web_search(prompt)
     if hits: msgs=[msgs[0],core.build_web_search_context_message(prompt,hits)]+msgs[1:]
+    attachment_text = attachment_context(uid, cid, req.attachments)
+    if attachment_text:
+        msgs.append({"role":"system","content":"فایل‌های پیوست‌شده کاربر را تحلیل کن. محتوای استخراج‌شده در ادامه آمده است؛ نام فایل‌ها را در پاسخ ذکر کن و محدودیت استخراج را شفاف بگو.\\n\\n"+attachment_text})
     return msgs,hits
 @app.post("/chat")
 async def chat(req:ChatIn,uid:int=Depends(auth)):
@@ -363,5 +367,5 @@ def submit_payment(rid:int,uid:int=Depends(auth)):
 
 
 # Drn AI 3.8.3 conversation organization API
-from app.ux_api import router as ux_router
+from app.ux_api import router as ux_router, attachment_context
 app.include_router(ux_router)
