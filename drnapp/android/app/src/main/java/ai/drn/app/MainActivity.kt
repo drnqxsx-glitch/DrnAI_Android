@@ -635,6 +635,7 @@ private fun SettingsHubScreen(onConnection:()->Unit,onBack:()->Unit){
                 }
                 Row(verticalAlignment=Alignment.CenterVertically){
                     TextButton(onClick=onAttach,enabled=!busy&&attachments.size<4,contentPadding=PaddingValues(horizontal=4.dp,vertical=0.dp)){Icon(Icons.Default.AttachFile,null,tint=if(attachments.size<4)Muted else Hairline,modifier=Modifier.size(17.dp));Spacer(Modifier.width(4.dp));Text("افزودن فایل",color=Muted,fontSize=10.sp)}
+                    Text("TXT · PDF · Word · Excel",color=Muted,fontSize=8.sp,maxLines=1)
                     IconButton(onClick=onVoice){Icon(Icons.Default.Mic,null,tint=Muted)}
                     Spacer(Modifier.weight(1f))
                     Text(if(busy)"در حال پردازش" else "ارسال",color=Muted,fontSize=10.sp,modifier=Modifier.padding(end=7.dp))
