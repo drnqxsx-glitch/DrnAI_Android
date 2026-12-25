@@ -1,6 +1,9 @@
 package com.drnai.app
 
 import android.os.Bundle
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -8,6 +11,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
@@ -42,11 +46,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import kotlinx.coroutines.Dispatchers
@@ -149,6 +154,7 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
     var imageModelMenu by remember { mutableStateOf(false) }
     var imagePrompt by remember { mutableStateOf("") }
     var generatedImage by remember { mutableStateOf("") }
+    var generatedBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var chatInput by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("برای شروع، در تلگرام دستور /app_pair را ارسال کنید.") }
     var busy by remember { mutableStateOf(false) }
@@ -178,6 +184,22 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
             }
             if (text.isBlank()) JSONObject() else JSONObject(text)
         }
+
+    suspend fun decodeGeneratedImage(value: String): Bitmap? = withContext(Dispatchers.IO) {
+        val bytes = when {
+            value.startsWith("data:image/") -> Base64.decode(value.substringAfter(","), Base64.DEFAULT)
+            value.startsWith("https://") -> {
+                http.newCall(Request.Builder().url(value).get().build()).execute().use { response ->
+                    if (!response.isSuccessful) throw IOException("دریافت تصویر ناموفق بود: HTTP " + response.code)
+                    val body = response.body ?: throw IOException("فایل تصویر خالی است.")
+                    if (body.contentLength() > 15L * 1024L * 1024L) throw IOException("حجم تصویر بیش از حد مجاز است.")
+                    body.bytes()
+                }
+            }
+            else -> null
+        }
+        if (bytes == null) null else BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+    }
 
     suspend fun refresh() {
         val me = api("/me")
@@ -587,11 +609,14 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                                     scope.launch {
                                         busy = true
                                         generatedImage = ""
+                                        generatedBitmap = null
                                         try {
                                             val result = api("/images/generate", "POST",
                                                 JSONObject().put("prompt", prompt).put("model", selectedImageModel))
                                             generatedImage = result.optString("image")
                                             if (generatedImage.isBlank()) throw IOException("سرور تصویر معتبری برنگرداند.")
+                                            generatedBitmap = decodeGeneratedImage(generatedImage)
+                                            if (generatedBitmap == null) throw IOException("داده تصویر قابل نمایش نیست؛ خروجی خام دریافت شد.")
                                             val me = api("/me")
                                             balance = me.optJSONObject("wallet")?.optString("balance", balance) ?: balance
                                             status = "تصویر با موفقیت تولید شد."
@@ -603,8 +628,11 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                                 else Text("تولید تصویر")
                             }
                             if (generatedImage.isNotBlank()) {
-                                AsyncImage(model = generatedImage, contentDescription = "تصویر تولیدشده توسط Drn AI",
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 420.dp))
+                                generatedBitmap?.let { bitmap ->
+                                    Image(bitmap = bitmap.asImageBitmap(), contentDescription = "تصویر تولیدشده توسط Drn AI",
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 420.dp),
+                                        contentScale = ContentScale.Fit)
+                                }
                                 TextButton(onClick = {
                                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                     clipboard.setPrimaryClip(ClipData.newPlainText("Drn AI image", generatedImage))
