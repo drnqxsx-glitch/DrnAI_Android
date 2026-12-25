@@ -274,12 +274,7 @@ private fun DrnApp(context:Context){
                     "account"->AccountScreen(plan,balance,expiry,{page="plans"},{page="settings"}){
                         task{withContext(Dispatchers.IO){api.call("/auth/logout","POST")};api.clearToken();logged=false;linked=false}
                     }
-                    "settings"->SettingsHubScreen(
-                        onAppearance={page="appearance"},
-                        onConnection={page="connection"},
-                        onBack={page="account"}
-                    )
-                    "appearance"->AppearanceScreen(onBack={page="settings"})
+                    "settings"->SettingsHubScreen(onConnection={page="connection"},onBack={page="account"})
                     "connection"->SettingsConnectionScreen(apiBase,{apiBase=it;api.setBase(it)}){
                         task{refreshMe();refreshModels();notice="اتصال به‌روزرسانی شد."}
                     }
@@ -453,32 +448,20 @@ private fun DrnDrawerContent(
 }
 
 @Composable
-private fun SettingsHubScreen(onAppearance:()->Unit,onConnection:()->Unit,onBack:()->Unit){
+private fun SettingsHubScreen(onConnection:()->Unit,onBack:()->Unit){
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp)){
         Row(verticalAlignment=Alignment.CenterVertically){
             IconButton(onClick=onBack){Icon(Icons.Default.ArrowBack,null,tint=InkText)}
             Text("تنظیمات",color=InkText,fontSize=23.sp,fontWeight=FontWeight.Bold)
         }
         Text("مدیریت اتصال برنامه به سرور",color=Muted,fontSize=12.sp,modifier=Modifier.padding(start=8.dp,bottom=16.dp))
-        Surface(Modifier.fillMaxWidth().clickable(onClick=onAppearance),color=Panel,shape=RoundedCornerShape(16.dp),border=BorderStroke(1.dp,Hairline)){
-            Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically){
-                Icon(Icons.Default.Palette,null,tint=Mint,modifier=Modifier.size(24.dp))
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)){
-                    Text("ظاهر و شخصی‌سازی",color=InkText,fontWeight=FontWeight.SemiBold)
-                    Text("تم Midnight، رنگ Teal و تراکم متعادل",color=Muted,fontSize=11.sp)
-                }
-                Icon(Icons.Default.ChevronRight,null,tint=Muted)
-            }
-        }
-        Spacer(Modifier.height(10.dp))
         Surface(Modifier.fillMaxWidth().clickable(onClick=onConnection),color=Panel,shape=RoundedCornerShape(16.dp),border=BorderStroke(1.dp,Hairline)){
             Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically){
                 Icon(Icons.Default.Wifi,null,tint=Mint,modifier=Modifier.size(24.dp))
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)){
                     Text("اتصال و شبکه",color=InkText,fontWeight=FontWeight.SemiBold)
-                    Text("آدرس سرور و آزمایش اتصال",color=Muted,fontSize=11.sp)
+                    Text("تغییر نشانی سرور و آزمایش اتصال واقعی",color=Muted,fontSize=11.sp)
                 }
                 Icon(Icons.Default.ChevronRight,null,tint=Muted)
             }
@@ -486,53 +469,6 @@ private fun SettingsHubScreen(onAppearance:()->Unit,onConnection:()->Unit,onBack
         Spacer(Modifier.height(18.dp))
         Text("نسخه برنامه",color=Muted,fontSize=11.sp)
         Text("Drn AI Android 3.8.4",color=InkText,fontSize=14.sp,modifier=Modifier.padding(top=5.dp))
-    }
-}
-
-@Composable
-private fun AppearanceScreen(onBack:()->Unit){
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp)){
-        Row(verticalAlignment=Alignment.CenterVertically){
-            IconButton(onClick=onBack){Icon(Icons.Default.ArrowBack,null,tint=InkText)}
-            Text("ظاهر و شخصی‌سازی",color=InkText,fontSize=21.sp,fontWeight=FontWeight.Bold)
-        }
-        Text("تم انتخاب‌شده برای Drn AI",color=Muted,fontSize=12.sp,modifier=Modifier.padding(start=8.dp,bottom=14.dp))
-        Surface(Modifier.fillMaxWidth(),color=Color(0xFF151F30),shape=RoundedCornerShape(18.dp),border=BorderStroke(1.dp,Mint.copy(alpha=.55f))){
-            Column(Modifier.padding(16.dp)){
-                Row(verticalAlignment=Alignment.CenterVertically){
-                    Box(Modifier.size(12.dp).clip(CircleShape).background(Mint))
-                    Spacer(Modifier.width(9.dp))
-                    Text("شبانه",color=Color(0xFFF3F7FA),fontWeight=FontWeight.Bold,fontSize=16.sp)
-                    Spacer(Modifier.weight(1f))
-                    Text("فعال",color=Mint,fontSize=11.sp,fontWeight=FontWeight.Bold)
-                }
-                Spacer(Modifier.height(14.dp))
-                Row(horizontalArrangement=Arrangement.spacedBy(7.dp)){
-                    listOf(Color(0xFF0B1220),Color(0xFF111C2B),Color(0xFF182638),Color(0xFF2DD4BF)).forEach { swatch ->
-                        Box(Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(8.dp)).background(swatch))
-                    }
-                }
-                Text("سرمه‌ای عمیق با سطوح لایه‌ای و تأکید فیروزه‌ای",color=Color(0xFFA7B6C8),fontSize=11.sp,modifier=Modifier.padding(top=10.dp))
-            }
-        }
-        Spacer(Modifier.height(16.dp))
-        Text("رنگ تأکیدی",color=InkText,fontWeight=FontWeight.SemiBold)
-        Row(Modifier.fillMaxWidth().padding(top=10.dp),verticalAlignment=Alignment.CenterVertically){
-            Box(Modifier.size(28.dp).clip(CircleShape).background(Mint))
-            Spacer(Modifier.width(10.dp))
-            Text("فیروزه‌ای · #2DD4BF",color=InkText,fontSize=13.sp)
-            Spacer(Modifier.weight(1f))
-            Icon(Icons.Default.CheckCircle,null,tint=Mint)
-        }
-        Spacer(Modifier.height(20.dp))
-        Text("تراکم رابط",color=InkText,fontWeight=FontWeight.SemiBold)
-        Surface(Modifier.fillMaxWidth().padding(top=9.dp),color=Panel,shape=RoundedCornerShape(14.dp)){
-            Column(Modifier.padding(14.dp)){
-                Text("متعادل",color=Mint,fontWeight=FontWeight.Bold)
-                Text("فاصله‌گذاری متعادل، متن خوانا و دسترسی راحت به کنترل‌ها.",color=Muted,fontSize=12.sp,modifier=Modifier.padding(top=4.dp))
-            }
-        }
-        Text("این نسخه از تم شبانه و رنگ فیروزه‌ای استفاده می‌کند. گزینه‌های غیرفعال نمایش داده نمی‌شوند.",color=Muted,fontSize=11.sp,lineHeight=18.sp,modifier=Modifier.padding(top=16.dp))
     }
 }
 
