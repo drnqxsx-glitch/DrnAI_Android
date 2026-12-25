@@ -360,3 +360,8 @@ def submit_payment(rid:int,uid:int=Depends(auth)):
         cur=c.execute("UPDATE payment_requests SET status='review' WHERE id=? AND user_id=? AND status IN ('awaiting_payment','awaiting_reference')",(rid,uid))
         if cur.rowcount!=1: raise HTTPException(404,"فاکتور پیدا نشد یا قبلاً ثبت شده است.")
     return {"ok":True,"status":"review"}
+
+
+# Drn AI 3.8.3 conversation organization API
+from app.ux_api import router as ux_router
+app.include_router(ux_router)
