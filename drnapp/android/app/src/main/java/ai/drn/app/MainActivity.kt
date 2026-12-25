@@ -247,6 +247,9 @@ private fun DrnApp(context:Context){
         val obj=withContext(Dispatchers.IO){api.call("/chats/$id/messages")}
         val arr=obj.optJSONArray("items")?:JSONArray()
         messages=(0 until arr.length()).mapNotNull{arr.optJSONObject(it)?.let{m->ChatLine(m.optString("role")=="user",m.optString("content"))}}
+        val fileList=withContext(Dispatchers.IO){api.call("/chats/$id/files")}
+        val fileItems=fileList.optJSONArray("items")?:JSONArray()
+        attachments=(0 until fileItems.length()).mapNotNull{index->fileItems.optJSONObject(index)?.let{f->AttachmentOption(f.optString("id"),f.optString("filename"),f.optLong("size_bytes"))}}
     }
     LaunchedEffect(logged){
         if(logged){
