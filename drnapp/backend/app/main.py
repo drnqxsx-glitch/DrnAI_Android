@@ -19,7 +19,7 @@ OTP_TTL=int(os.getenv("OTP_TTL_SECONDS","300"))
 SESSION_DAYS=int(os.getenv("SESSION_TTL_DAYS","30"))
 import drn_bot_core as core
 
-app=FastAPI(title="Drn AI API",version="3.8.4")
+app=FastAPI(title="Drn AI API",version="3.8.5")
 app.add_middleware(CORSMiddleware,allow_origins=[x.strip() for x in os.getenv("CORS_ORIGINS","").split(",") if x.strip()],allow_credentials=False,allow_methods=["GET","POST","PATCH","DELETE"],allow_headers=["Authorization","Content-Type"])
 
 class PhoneIn(BaseModel): phone:str=Field(min_length=8,max_length=20)
@@ -85,7 +85,7 @@ def startup():
     if os.getenv("APP_ENV","development")=="production" and OTP_MODE=="console": raise RuntimeError("OTP_MODE=console در production ممنوع است.")
     core.init_db(); core.init_lang_db(); core.init_admin_db(); init_schema()
 @app.get("/health")
-def health(): return {"ok":True,"version":"3.8.4","core_version":core.BOT_VERSION}
+def health(): return {"ok":True,"version":"3.8.5","core_version":core.BOT_VERSION}
 @app.post("/auth/telegram-login")
 def telegram_login(req:PairIn):
     """Create an Android session directly from the one-time /app_pair code."""
@@ -218,6 +218,16 @@ async def make_messages(uid,cid,prompt,req):
         rows=c.execute("SELECT role,content FROM app_chat_messages WHERE conversation_id=? AND user_id=? ORDER BY id DESC LIMIT 12",(cid,uid)).fetchall()
     hist=[{"role":r["role"],"content":r["content"]} for r in reversed(rows)]
     msgs=core.with_system_prompt(hist,lang="fa")
+    with db() as c:
+        pref = c.execute('SELECT custom_instructions,response_style,response_language FROM app_user_preferences WHERE user_id=?', (uid,)).fetchone()
+    if pref:
+        style_labels = {'balanced':'متعادل و طبیعی','concise':'مختصر و مستقیم','detailed':'مفصل و مرحله‌به‌مرحله','professional':'حرفه‌ای و دقیق','creative':'خلاقانه و ایده‌پرداز'}
+        lang_labels = {'auto':'هم‌زبان با کاربر','fa':'فارسی','en':'انگلیسی'}
+        directives = []
+        if pref['custom_instructions'].strip(): directives.append('دستورالعمل‌های اختصاصی کاربر:\\n' + pref['custom_instructions'].strip())
+        if pref['response_style'] != 'balanced': directives.append('سبک پاسخ: ' + style_labels.get(pref['response_style'], 'متعادل'))
+        if pref['response_language'] != 'auto': directives.append('زبان پاسخ: ' + lang_labels.get(pref['response_language'], 'هم‌زبان با کاربر'))
+        if directives: msgs.insert(1, {'role':'system','content':'ترجیحات پایدار کاربر را در پاسخ‌ها رعایت کن:\\n'+'\\n'.join(directives)})
     if req.thinking: msgs.insert(0,{"role":"system","content":"با دقت فرض‌ها و حالت‌های مرزی را بررسی کن؛ زنجیره فکر خصوصی را افشا نکن و فقط خلاصه قابل‌ارائه را بیان کن."})
     hits=[]
     if req.deep_research:
