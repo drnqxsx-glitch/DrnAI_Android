@@ -25,6 +25,8 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.*
 import androidx.security.crypto.EncryptedSharedPreferences
@@ -262,7 +264,7 @@ private fun DrnApp(context:Context){
                             if(conversationId==0L){val o=withContext(Dispatchers.IO){api.call("/chats","POST")};conversationId=o.optLong("id")}
                             messages=messages+ChatLine(true,text);prompt=""
                             val result=withContext(Dispatchers.IO){api.call("/chat","POST",JSONObject().put("text",text).put("model",selectedModel).put("conversation_id",conversationId).put("web_search",webSearch).put("deep_research",deepResearch).put("thinking",thinking))}
-                            messages=messages+ChatLine(false,result.optString("answer"));refreshMe();refreshChats()
+                            messages=messages+ChatLine(false,result.optString("answer"));notice="هزینه واقعی پاسخ: "+result.optDouble("wallet_charged")+" توکن Drn";refreshMe();refreshChats()
                         }},
                         onImage={page="image"},onHistory={page="history"},
                         onVoice={
@@ -532,6 +534,7 @@ private fun AppearanceScreen(onBack:()->Unit){
     web:Boolean,onWeb:(Boolean)->Unit,research:Boolean,onResearch:(Boolean)->Unit,thinking:Boolean,onThinking:(Boolean)->Unit,busy:Boolean,
     onSend:()->Unit,onImage:()->Unit,onHistory:()->Unit,onVoice:()->Unit){
     var menu by remember{mutableStateOf(false)}
+    val clipboard=LocalClipboardManager.current
     Column(Modifier.fillMaxSize().padding(horizontal=16.dp)){
         Row(Modifier.fillMaxWidth().padding(top=7.dp,bottom=12.dp),verticalAlignment=Alignment.CenterVertically){
             Column(Modifier.weight(1f)){
@@ -592,6 +595,9 @@ private fun AppearanceScreen(onBack:()->Unit){
                             Column(Modifier.weight(1f)){
                                 Text("Drn AI",color=Mint,fontWeight=FontWeight.SemiBold,fontSize=12.sp,modifier=Modifier.padding(bottom=5.dp))
                                 Text(line.text,color=InkText,fontSize=14.sp,lineHeight=23.sp)
+                                TextButton(onClick={clipboard.setText(AnnotatedString(line.text))},contentPadding=PaddingValues(horizontal=5.dp,vertical=0.dp)){
+                                    Icon(Icons.Default.ContentCopy,null,tint=Muted,modifier=Modifier.size(14.dp));Spacer(Modifier.width(4.dp));Text("کپی پاسخ",color=Muted,fontSize=10.sp)
+                                }
                             }
                         }
                     }
