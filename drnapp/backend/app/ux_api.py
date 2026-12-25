@@ -82,3 +82,123 @@ def edit_user_message(cid: int, mid: int, req: MessageEdit, uid: int = Depends(a
         c.execute('DELETE FROM app_chat_messages WHERE conversation_id=? AND user_id=? AND id>?', (cid, uid, mid))
         c.execute('UPDATE app_conversations SET updated_at=? WHERE id=? AND user_id=?', (stamp(), cid, uid))
     return {'ok': True, 'conversation_id': cid}
+
+import io
+from pathlib import Path
+from fastapi import UploadFile, File, Query
+
+ALLOWED_EXTENSIONS = {".txt", ".md", ".csv", ".json", ".log", ".pdf", ".docx", ".xlsx"}
+MAX_UPLOAD_BYTES = 15 * 1024 * 1024
+MAX_EXTRACTED_CHARS = 50000
+
+@router.on_event("startup")
+def migrate_attachments():
+    with db() as c:
+        c.execute("""CREATE TABLE IF NOT EXISTS app_chat_attachments(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            conversation_id INTEGER NOT NULL,
+            filename TEXT NOT NULL,
+            content_type TEXT NOT NULL,
+            size_bytes INTEGER NOT NULL,
+            extracted_text TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )""")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_app_chat_attachments_owner ON app_chat_attachments(user_id,conversation_id,id)")
+
+def _extract_document(filename: str, raw: bytes) -> str:
+    ext = Path(filename).suffix.lower()
+    if ext not in ALLOWED_EXTENSIONS:
+        raise HTTPException(415, "فرمت پشتیبانی نمی‌شود. فرمت‌های مجاز: TXT, MD, CSV, JSON, LOG, PDF, DOCX, XLSX")
+    if ext in {".txt", ".md", ".csv", ".json", ".log"}:
+        return raw.decode("utf-8-sig", errors="replace")
+    if ext == ".pdf":
+        try:
+            from pypdf import PdfReader
+            reader = PdfReader(io.BytesIO(raw))
+            return "\n".join(page.extract_text() or "" for page in reader.pages)
+        except Exception as exc:
+            raise HTTPException(422, f"خواندن PDF ناموفق بود: {exc}")
+    if ext == ".docx":
+        try:
+            from docx import Document
+            doc = Document(io.BytesIO(raw))
+            parts = [p.text for p in doc.paragraphs if p.text.strip()]
+            for table in doc.tables:
+                for row in table.rows:
+                    parts.append(" | ".join(cell.text for cell in row.cells))
+            return "\n".join(parts)
+        except Exception as exc:
+            raise HTTPException(422, f"خواندن DOCX ناموفق بود: {exc}")
+    if ext == ".xlsx":
+        try:
+            from openpyxl import load_workbook
+            book = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
+            parts = []
+            for sheet in book.worksheets:
+                parts.append(f"### {sheet.title}")
+                for row in sheet.iter_rows(values_only=True):
+                    values = [str(value) if value is not None else "" for value in row]
+                    if any(values):
+                        parts.append(" | ".join(values))
+            book.close()
+            return "\n".join(parts)
+        except Exception as exc:
+            raise HTTPException(422, f"خواندن XLSX ناموفق بود: {exc}")
+    return ""
+
+@router.post("/files")
+async def upload_document(file: UploadFile = File(...), conversation_id: int = Query(...), uid: int = Depends(auth)):
+    filename = (file.filename or "document").replace("\\", "/").split("/")[-1][:180]
+    if Path(filename).suffix.lower() not in ALLOWED_EXTENSIONS:
+        raise HTTPException(415, "فرمت فایل پشتیبانی نمی‌شود.")
+    raw = await file.read(MAX_UPLOAD_BYTES + 1)
+    if not raw:
+        raise HTTPException(400, "فایل خالی است.")
+    if len(raw) > MAX_UPLOAD_BYTES:
+        raise HTTPException(413, "حداکثر حجم هر فایل ۱۵ مگابایت است.")
+    with db() as c:
+        if not c.execute("SELECT 1 FROM app_conversations WHERE id=? AND user_id=?", (conversation_id, uid)).fetchone():
+            raise HTTPException(404, "گفتگو پیدا نشد.")
+        count = c.execute("SELECT COUNT(*) FROM app_chat_attachments WHERE user_id=? AND conversation_id=?", (uid, conversation_id)).fetchone()[0]
+        if count >= 4:
+            raise HTTPException(400, "حداکثر ۴ فایل برای هر گفتگو قابل افزودن است.")
+    extracted = _extract_document(filename, raw).strip()
+    if not extracted:
+        raise HTTPException(422, "متن قابل استخراج پیدا نشد؛ PDF اسکن‌شده و فایل تصویری هنوز پشتیبانی نمی‌شوند.")
+    extracted = extracted[:MAX_EXTRACTED_CHARS]
+    with db() as c:
+        cur = c.execute("""INSERT INTO app_chat_attachments(user_id,conversation_id,filename,content_type,size_bytes,extracted_text,created_at)
+            VALUES(?,?,?,?,?,?,?)""",
+            (uid, conversation_id, filename, file.content_type or "application/octet-stream", len(raw), extracted, stamp()))
+        attachment_id = str(cur.lastrowid)
+    return {"ok": True, "id": attachment_id, "filename": filename, "content_type": file.content_type, "size_bytes": len(raw), "characters": len(extracted)}
+
+@router.delete("/files/{attachment_id}")
+def delete_document(attachment_id: int, uid: int = Depends(auth)):
+    with db() as c:
+        cur = c.execute("DELETE FROM app_chat_attachments WHERE id=? AND user_id=?", (attachment_id, uid))
+        if cur.rowcount != 1:
+            raise HTTPException(404, "پیوست پیدا نشد.")
+    return {"ok": True}
+
+def attachment_context(uid: int, cid: int, ids: list[str]) -> str:
+    if not ids:
+        return ""
+    if len(ids) > 4:
+        raise HTTPException(400, "حداکثر ۴ فایل مجاز است.")
+    try:
+        parsed = [int(value) for value in ids]
+    except (TypeError, ValueError):
+        raise HTTPException(400, "شناسه پیوست نامعتبر است.")
+    if len(set(parsed)) != len(parsed):
+        raise HTTPException(400, "پیوست تکراری است.")
+    placeholders = ",".join("?" for _ in parsed)
+    with db() as c:
+        rows = c.execute(
+            f"SELECT id,filename,extracted_text FROM app_chat_attachments WHERE user_id=? AND conversation_id=? AND id IN ({placeholders})",
+            [uid, cid, *parsed]
+        ).fetchall()
+    if len(rows) != len(parsed):
+        raise HTTPException(404, "یک یا چند پیوست پیدا نشد یا متعلق به این گفتگو نیست.")
+    return "\n\n".join(f"--- فایل: {row['filename']} ---\n{row['extracted_text']}" for row in rows)
