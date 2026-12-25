@@ -1,8 +1,8 @@
-name: Drn AI Android 1.0.0
+name: Drn AI Android 3.8.0
 
 on:
   push:
-    branches: ["android-app-v1"]
+    branches: ["android-app-v1", "upgrade/drn-ai-3.8.0"]
     tags: ["v*.*.*"]
   workflow_dispatch:
 
@@ -19,7 +19,7 @@ jobs:
           python-version: "3.12"
       - name: Install backend requirements
         run: pip install -r drnapp/backend/requirements.txt
-      - name: Compile API and v4.1.32 bot core
+      - name: Compile API and Drn AI 4.1.33 core
         run: python -m py_compile drnapp/backend/app/main.py drnapp/backend/drn_bot_core.py
 
   build-apk:
@@ -44,7 +44,7 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: DrnAI-Android-1.0.0-debug
+          name: DrnAI-Android-3.8.0-debug
           path: drnapp/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
