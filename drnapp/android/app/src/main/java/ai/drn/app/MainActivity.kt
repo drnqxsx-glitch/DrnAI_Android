@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.*
 import androidx.security.crypto.EncryptedSharedPreferences
@@ -147,6 +148,20 @@ private fun DrnApp(context:Context){
     var messages by remember{mutableStateOf(emptyList<ChatLine>())}
     var prompt by remember{mutableStateOf("")}
     var attachments by remember{mutableStateOf(emptyList<AttachmentOption>())}
+    val filePickerLauncher=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){ uri ->
+        if(uri!=null){
+            if(attachments.size>=4){error="حداکثر ۴ فایل قابل افزودن است."}
+            else task{
+                if(conversationId==0L){
+                    val created=withContext(Dispatchers.IO){api.call("/chats","POST")}
+                    conversationId=created.optLong("id")
+                }
+                val uploaded=withContext(Dispatchers.IO){api.uploadDocument(context,uri,conversationId)}
+                attachments=attachments+AttachmentOption(uploaded.optString("id"),uploaded.optString("filename"),uploaded.optLong("size_bytes"))
+                notice="فایل به گفتگو پیوست شد."
+            }
+        }
+    }
     val voiceLauncher=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){ result ->
         if(result.resultCode==Activity.RESULT_OK){
             val spoken=result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
@@ -284,12 +299,14 @@ private fun DrnApp(context:Context){
                             imageResult=obj.optString("image");notice="تصویر ساخته شد؛ ${obj.optDouble("wallet_charged")} توکن کسر شد.";refreshMe()
                         }
                     }
-                    else->ChatScreen(messages,prompt,{prompt=it},models,selectedModel,{selectedModel=it},plan,webSearch,{webSearch=it},deepResearch,{deepResearch=it},thinking,{thinking=it},busy,
+                    else->ChatScreen(messages,prompt,{prompt=it},attachments,{filePickerLauncher.launch(arrayOf("text/*","application/pdf","application/json","application/vnd.openxmlformats-officedocument.wordprocessingml.document","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))},{item->task{withContext(Dispatchers.IO){api.call("/files/${item.id}","DELETE")};attachments=attachments.filterNot{it.id==item.id}}},models,selectedModel,{selectedModel=it},plan,webSearch,{webSearch=it},deepResearch,{deepResearch=it},thinking,{thinking=it},busy,
                         onSend={val text=prompt.trim();if(text.isNotEmpty()&&selectedModel.isNotBlank())task{
                             if(conversationId==0L){val o=withContext(Dispatchers.IO){api.call("/chats","POST")};conversationId=o.optLong("id")}
                             messages=messages+ChatLine(true,text);prompt=""
-                            val result=withContext(Dispatchers.IO){api.call("/chat","POST",JSONObject().put("text",text).put("model",selectedModel).put("conversation_id",conversationId).put("web_search",webSearch).put("deep_research",deepResearch).put("thinking",thinking))}
-                            messages=messages+ChatLine(false,result.optString("answer"));notice="هزینه واقعی پاسخ: "+result.optDouble("wallet_charged")+" توکن Drn";refreshMe();refreshChats()
+                            val attachmentIds=JSONArray()
+                            attachments.forEach{attachmentIds.put(it.id)}
+                            val result=withContext(Dispatchers.IO){api.call("/chat","POST",JSONObject().put("text",text).put("model",selectedModel).put("conversation_id",conversationId).put("web_search",webSearch).put("deep_research",deepResearch).put("thinking",thinking).put("attachments",attachmentIds))}
+                            messages=messages+ChatLine(false,result.optString("answer"));attachments=emptyList();notice="هزینه واقعی پاسخ: "+result.optDouble("wallet_charged")+" توکن Drn";refreshMe();refreshChats()
                         }},
                         onImage={page="image"},onHistory={page="history"},
                         onVoice={
@@ -333,7 +350,7 @@ private fun DrnDrawerContent(
             Spacer(Modifier.width(11.dp))
             Column {
                 Text("DRN AI",color=InkText,fontWeight=FontWeight.ExtraBold,letterSpacing=1.8.sp,fontSize=17.sp)
-                Text("MIDNIGHT EDITION",color=Muted,fontSize=9.sp,letterSpacing=1.1.sp)
+                Text("نسخه شبانه",color=Muted,fontSize=9.sp)
             }
         }
         Button(onClick=onNew,modifier=Modifier.fillMaxWidth().height(48.dp),shape=RoundedCornerShape(14.dp),
@@ -425,7 +442,7 @@ private fun DrnDrawerContent(
                 unselectedTextColor=InkText
             )
         )
-        Text("Drn AI · 3.8.2",color=Muted,fontSize=10.sp,modifier=Modifier.align(Alignment.CenterHorizontally).padding(top=8.dp))
+        Text("Drn AI · 3.8.4",color=Muted,fontSize=10.sp,modifier=Modifier.align(Alignment.CenterHorizontally).padding(top=8.dp))
     }
 }
 
@@ -518,7 +535,7 @@ private fun AppearanceScreen(onBack:()->Unit){
         IconButton(onClick=onMenu,enabled=show){Icon(Icons.Default.Menu,null,tint=InkText)}
         Box(Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)).background(Brush.linearGradient(listOf(Mint,Color(0xFF168F8A)))),contentAlignment=Alignment.Center){Text("D",color=Bg,fontSize=22.sp,fontWeight=FontWeight.Black)}
         Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)){Text("DRN AI",color=InkText,fontWeight=FontWeight.ExtraBold,letterSpacing=1.6.sp);Text("MIDNIGHT EDITION",color=Muted,fontSize=8.sp,letterSpacing=1.1.sp)}
+        Column(Modifier.weight(1f)){Text("DRN AI",color=InkText,fontWeight=FontWeight.ExtraBold,letterSpacing=1.6.sp);Text("نسخه شبانه",color=Muted,fontSize=8.sp)}
         if(show) IconButton(onClick=onNew){Icon(Icons.Default.Add,null,tint=Mint)}
     }
 }
@@ -555,7 +572,7 @@ private fun AppearanceScreen(onBack:()->Unit){
         InputField(code,onCode,"12345678",KeyboardType.Number);Spacer(Modifier.height(16.dp));PrimaryButton("اتصال حساب",busy,onLink,code.length==8)
     }
 }
-@Composable private fun ChatScreen(messages:List<ChatLine>,prompt:String,onPrompt:(String)->Unit,models:List<ModelOption>,selected:String,onModel:(String)->Unit,plan:String,
+@Composable private fun ChatScreen(messages:List<ChatLine>,prompt:String,onPrompt:(String)->Unit,attachments:List<AttachmentOption>,onAttach:()->Unit,onRemoveAttachment:(AttachmentOption)->Unit,models:List<ModelOption>,selected:String,onModel:(String)->Unit,plan:String,
     web:Boolean,onWeb:(Boolean)->Unit,research:Boolean,onResearch:(Boolean)->Unit,thinking:Boolean,onThinking:(Boolean)->Unit,busy:Boolean,
     onSend:()->Unit,onImage:()->Unit,onHistory:()->Unit,onVoice:()->Unit){
     var menu by remember{mutableStateOf(false)}
@@ -643,8 +660,23 @@ private fun AppearanceScreen(onBack:()->Unit){
                 BasicTextField(prompt,onPrompt,Modifier.fillMaxWidth().defaultMinSize(minHeight=48.dp).padding(horizontal=4.dp,vertical=5.dp),
                     textStyle=androidx.compose.ui.text.TextStyle(color=InkText,fontSize=14.sp,lineHeight=22.sp),
                     decorationBox={inner->Box{if(prompt.isEmpty())Text("پیامت را بنویس...",color=Muted);inner()}})
+                if(attachments.isNotEmpty()){
+                    Column(Modifier.fillMaxWidth().padding(top=5.dp,bottom=5.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                        attachments.forEach{item->
+                            Surface(color=Panel2,shape=RoundedCornerShape(10.dp),border=BorderStroke(1.dp,Hairline)){
+                                Row(Modifier.fillMaxWidth().padding(horizontal=9.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically){
+                                    Icon(Icons.Default.AttachFile,null,tint=Mint,modifier=Modifier.size(16.dp))
+                                    Spacer(Modifier.width(7.dp))
+                                    Text(item.filename,color=InkText,fontSize=11.sp,maxLines=1,modifier=Modifier.weight(1f))
+                                    Text((item.sizeBytes/1024).coerceAtLeast(1).toString()+" KB",color=Muted,fontSize=9.sp)
+                                    IconButton(onClick={onRemoveAttachment(item)},modifier=Modifier.size(26.dp)){Icon(Icons.Default.Close,null,tint=Muted,modifier=Modifier.size(15.dp))}
+                                }
+                            }
+                        }
+                    }
+                }
                 Row(verticalAlignment=Alignment.CenterVertically){
-                    IconButton(onClick=onImage){Icon(Icons.Default.AddPhotoAlternate,null,tint=Muted)}
+                    IconButton(onClick=onAttach,enabled=!busy&&attachments.size<4){Icon(Icons.Default.AttachFile,null,tint=if(attachments.size<4)Muted else Hairline)}
                     IconButton(onClick=onVoice){Icon(Icons.Default.Mic,null,tint=Muted)}
                     Text("ابزارها",color=Muted,fontSize=11.sp)
                     Spacer(Modifier.weight(1f))
