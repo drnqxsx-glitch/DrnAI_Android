@@ -316,7 +316,7 @@ private fun DrnApp(context:Context){
                     }
                 }
                 else->when(page){
-                    "account"->AccountScreen(plan,balance,expiry,textUsed,textLimit,imageUsed,imageLimit,{page="plans"},{page="settings"}){
+                    "account"->AccountScreen(plan,balance,expiry,textUsed,textLimit,imageUsed,imageLimit,{page="plans"},{page="wallet"},{page="settings"}){
                         task{withContext(Dispatchers.IO){api.call("/auth/logout","POST")};api.clearToken();logged=false;linked=false}
                     }
                     "wallet"->WalletScreen(walletData,busy,{task{refreshWallet();refreshMe()}},{page="plans"},{page="account"})
@@ -742,14 +742,14 @@ private fun WalletScreen(data:JSONObject,busy:Boolean,onRefresh:()->Unit,onPlans
         }
     }
 }
-@Composable private fun AccountScreen(plan:String,balance:Double,expiry:String,textUsed:Int,textLimit:Int,imageUsed:Int,imageLimit:Int,onPlans:()->Unit,onSettings:()->Unit,onLogout:()->Unit){
+@Composable private fun AccountScreen(plan:String,balance:Double,expiry:String,textUsed:Int,textLimit:Int,imageUsed:Int,imageLimit:Int,onPlans:()->Unit,onWallet:()->Unit,onSettings:()->Unit,onLogout:()->Unit){
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp)){
         Text("حساب کاربری",color=InkText,fontSize=23.sp,fontWeight=FontWeight.Bold);Spacer(Modifier.height(12.dp))
         InfoCard("پلن فعال",planLabel(plan),"اعتبار تا: ${expiry.take(10).ifBlank{"—"}}")
         Spacer(Modifier.height(9.dp));InfoCard("مصرف پیام امروز","$textUsed از $textLimit","سهمیه روزانه گفت‌وگوی متنی")
         Spacer(Modifier.height(9.dp));InfoCard("مصرف تصویر امروز","$imageUsed از $imageLimit","سهمیه روزانه تولید تصویر")
         Spacer(Modifier.height(9.dp));InfoCard("کیف پول Drn","${"%.1f".format(balance)} توکن","هزینه مدل‌های پولی جداگانه از کیف پول کسر می‌شود.")
-        Spacer(Modifier.height(18.dp));PrimaryButton("مشاهده اشتراک‌ها",false,onPlans);Spacer(Modifier.height(8.dp));PrimaryButton("تنظیمات اتصال",false,onSettings);Spacer(Modifier.height(8.dp));PrimaryButton("خروج از حساب",false,onLogout)
+        Spacer(Modifier.height(18.dp));PrimaryButton("کیف پول و تراکنش‌ها",false,onWallet);Spacer(Modifier.height(8.dp));PrimaryButton("مشاهده اشتراک‌ها",false,onPlans);Spacer(Modifier.height(8.dp));PrimaryButton("تنظیمات",false,onSettings);Spacer(Modifier.height(8.dp));PrimaryButton("خروج از حساب",false,onLogout)
     }
 }
 @Composable private fun InfoCard(title:String,value:String,note:String){
