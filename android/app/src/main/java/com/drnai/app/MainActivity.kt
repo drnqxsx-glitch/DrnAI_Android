@@ -20,6 +20,11 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Refresh
@@ -39,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import kotlinx.coroutines.Dispatchers
@@ -136,6 +142,11 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
     var deepResearch by remember { mutableStateOf(false) }
     val models = remember { mutableStateListOf<DrnModel>() }
     val plans = remember { mutableStateListOf<DrnPlan>() }
+    val imageModels = remember { mutableStateListOf<DrnModel>() }
+    var selectedImageModel by remember { mutableStateOf("") }
+    var imageModelMenu by remember { mutableStateOf(false) }
+    var imagePrompt by remember { mutableStateOf("") }
+    var generatedImage by remember { mutableStateOf("") }
     var chatInput by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("برای شروع، در تلگرام دستور /app_pair را ارسال کنید.") }
     var busy by remember { mutableStateOf(false) }
@@ -183,6 +194,16 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
             selectedModel = models.firstOrNull { it.available }?.id ?: ""
         }
         model = models.firstOrNull { it.id == selectedModel }?.name ?: "مدلی در دسترس نیست"
+        val imageRows = m.optJSONArray("image_models") ?: JSONArray()
+        imageModels.clear()
+        for (i in 0 until imageRows.length()) {
+            val item = imageRows.optJSONObject(i) ?: continue
+            imageModels.add(DrnModel(item.optString("id"), item.optString("name", item.optString("id")),
+                "image", item.optBoolean("available", false), item.optString("required_plan")))
+        }
+        if (selectedImageModel.isBlank() || imageModels.none { it.id == selectedImageModel }) {
+            selectedImageModel = imageModels.firstOrNull { it.available }?.id ?: ""
+        }
         val subscriptionData = api("/subscriptions")
         val planRows = subscriptionData.optJSONArray("plans") ?: JSONArray()
         plans.clear()
@@ -241,7 +262,7 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                 Column {
                     Text("Drn AI", fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                    Text("نسخه اپ 3.7.20 • هسته 4.1.33", color = Color(0xFF9BA7C4), fontSize = 12.sp)
+                    Text("نسخه اپ 3.9.0 • هسته 4.1.33", color = Color(0xFF9BA7C4), fontSize = 12.sp)
                 }
                 AssistChip(onClick = {
                     scope.launch { busy = true; try { refresh(); status = "به‌روزرسانی شد." } catch(e: Exception) { status = e.message ?: "خطا" }; busy = false }
@@ -350,9 +371,12 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                     }
                 }
                 Spacer(Modifier.height(12.dp))
-                TabRow(selectedTabIndex = if (tab == "chat") 0 else 1, containerColor = Color.Transparent) {
-                    Tab(selected = tab == "chat", onClick = { tab = "chat" }, text = { Text("گفت‌وگو") }, icon = { Icon(Icons.Default.Chat, null) })
-                    Tab(selected = tab == "wallet", onClick = { tab = "wallet" }, text = { Text("کیف پول") }, icon = { Icon(Icons.Default.AccountBalanceWallet, null) })
+                NavigationBar(containerColor = Color(0xFF101A2B), tonalElevation = 0.dp) {
+                    NavigationBarItem(selected = tab == "chat", onClick = { tab = "chat" }, icon = { Icon(Icons.Default.Chat, null) }, label = { Text("چت") })
+                    NavigationBarItem(selected = tab == "history", onClick = { tab = "history"; scope.launch { try { loadConversations() } catch (e: Exception) { status = e.message ?: "خطا" } } }, icon = { Icon(Icons.Default.History, null) }, label = { Text("تاریخچه") })
+                    NavigationBarItem(selected = tab == "tools", onClick = { tab = "tools" }, icon = { Icon(Icons.Default.Build, null) }, label = { Text("ابزارها") })
+                    NavigationBarItem(selected = tab == "wallet", onClick = { tab = "wallet" }, icon = { Icon(Icons.Default.AccountBalanceWallet, null) }, label = { Text("کیف پول") })
+                    NavigationBarItem(selected = tab == "settings", onClick = { tab = "settings" }, icon = { Icon(Icons.Default.Settings, null) }, label = { Text("تنظیمات") })
                 }
                 Spacer(Modifier.height(10.dp))
                 if (tab == "chat") {
@@ -443,7 +467,7 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                             ) { Icon(Icons.Default.Send, "ارسال", tint = Color.White) }
                         }
                     }
-                } else {
+                } else if (tab == "wallet") {
                     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(20.dp)) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("کیف پول Drn AI", fontSize = 20.sp, fontWeight = FontWeight.Bold)
@@ -483,6 +507,147 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                             }, modifier = Modifier.fillMaxWidth()) { Text("قطع اتصال حساب") }
                         }
                     }
+                }
+            } else if (tab == "history") {
+                Column(Modifier.weight(1f).fillMaxWidth()) {
+                    Text("تاریخچه گفتگوها", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    Text("مکالمات ذخیره‌شده در حساب متصل شما", color = Color(0xFF9BA7C4), fontSize = 12.sp)
+                    Spacer(Modifier.height(12.dp))
+                    if (conversations.isEmpty()) {
+                        Text("هنوز گفت‌وگویی ذخیره نشده است.", color = Color(0xFF9BA7C4))
+                    } else {
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(conversations) { conversation ->
+                                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                    shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(conversation.title, fontWeight = FontWeight.SemiBold, maxLines = 2)
+                                            Text("گفت‌وگوی Drn AI", color = Color(0xFF9BA7C4), fontSize = 11.sp)
+                                        }
+                                        TextButton(onClick = {
+                                            scope.launch {
+                                                busy = true
+                                                try { activeConversationId = conversation.id; loadHistory(conversation.id); tab = "chat" }
+                                                catch (e: Exception) { status = e.message ?: "بارگذاری گفتگو ناموفق بود." }
+                                                busy = false
+                                            }
+                                        }) { Text("بازکردن") }
+                                        IconButton(onClick = {
+                                            scope.launch {
+                                                busy = true
+                                                try {
+                                                    api("/chats/" + conversation.id.toString(), "DELETE")
+                                                    loadConversations()
+                                                    if (activeConversationId == conversation.id) { activeConversationId = null; lines.clear() }
+                                                    status = "گفت‌وگو حذف شد."
+                                                } catch (e: Exception) { status = e.message ?: "حذف گفتگو ناموفق بود." }
+                                                busy = false
+                                            }
+                                        }) { Icon(Icons.Default.Delete, "حذف", tint = Color(0xFFFF7B86)) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (tab == "tools") {
+                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    Text("ابزارهای هوشمند", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    Text("ابزارهای متصل به سرویس واقعی Drn AI", color = Color(0xFF9BA7C4), fontSize = 12.sp)
+                    Spacer(Modifier.height(14.dp))
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(18.dp)) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Image, null, tint = MaterialTheme.colorScheme.secondary)
+                                Spacer(Modifier.width(8.dp))
+                                Text("تولید تصویر", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Text("تولید تصویر از طریق مدل‌های فعال حساب شما؛ سهمیه و هزینه توسط Backend محاسبه می‌شود.", color = Color(0xFFB7C2DA), fontSize = 12.sp)
+                            Box {
+                                OutlinedButton(onClick = { imageModelMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                                    Text(imageModels.firstOrNull { it.id == selectedImageModel }?.name ?: "مدل تصویر در دسترس نیست")
+                                }
+                                DropdownMenu(expanded = imageModelMenu, onDismissRequest = { imageModelMenu = false }) {
+                                    imageModels.forEach { item ->
+                                        DropdownMenuItem(
+                                            text = { Column {
+                                                Text(item.name)
+                                                Text(if (item.available) "قابل استفاده" else "نیازمند " + item.requiredPlan.uppercase(),
+                                                    color = Color(0xFF9BA7C4), fontSize = 10.sp)
+                                            } },
+                                            enabled = item.available,
+                                            onClick = { selectedImageModel = item.id; imageModelMenu = false }
+                                        )
+                                    }
+                                }
+                            }
+                            OutlinedTextField(value = imagePrompt, onValueChange = { imagePrompt = it },
+                                modifier = Modifier.fillMaxWidth(), minLines = 3, maxLines = 5,
+                                label = { Text("توضیح تصویری که می‌خواهی بسازی") })
+                            Button(enabled = !busy && imagePrompt.trim().length >= 3 && selectedImageModel.isNotBlank() &&
+                                imageModels.any { it.id == selectedImageModel && it.available },
+                                onClick = {
+                                    val prompt = imagePrompt.trim()
+                                    scope.launch {
+                                        busy = true
+                                        generatedImage = ""
+                                        try {
+                                            val result = api("/images/generate", "POST",
+                                                JSONObject().put("prompt", prompt).put("model", selectedImageModel))
+                                            generatedImage = result.optString("image")
+                                            if (generatedImage.isBlank()) throw IOException("سرور تصویر معتبری برنگرداند.")
+                                            val me = api("/me")
+                                            balance = me.optJSONObject("wallet")?.optString("balance", balance) ?: balance
+                                            status = "تصویر با موفقیت تولید شد."
+                                        } catch (e: Exception) { status = e.message ?: "تولید تصویر ناموفق بود." }
+                                        busy = false
+                                    }
+                                }, modifier = Modifier.fillMaxWidth()) {
+                                if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                                else Text("تولید تصویر")
+                            }
+                            if (generatedImage.isNotBlank()) {
+                                AsyncImage(model = generatedImage, contentDescription = "تصویر تولیدشده توسط Drn AI",
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 420.dp))
+                                TextButton(onClick = {
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    clipboard.setPrimaryClip(ClipData.newPlainText("Drn AI image", generatedImage))
+                                    Toast.makeText(context, "داده تصویر کپی شد", Toast.LENGTH_SHORT).show()
+                                }) { Icon(Icons.Default.ContentCopy, null); Text("کپی داده تصویر") }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(18.dp)) {
+                        Column(Modifier.padding(16.dp)) {
+                            Text("تحقیق وب و Deep Research", fontWeight = FontWeight.Bold)
+                            Text("از داخل صفحه گفت‌وگو فعال می‌شوند و دسترسی آن‌ها طبق پلن حساب کنترل می‌شود.", color = Color(0xFF9BA7C4), fontSize = 12.sp)
+                            TextButton(onClick = { tab = "chat"; webSearch = true; deepResearch = false }) { Text("شروع جست‌وجوی وب") }
+                            TextButton(onClick = { tab = "chat"; deepResearch = true; webSearch = false }) { Text("شروع تحقیق عمیق") }
+                        }
+                    }
+                }
+            } else {
+                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("تنظیمات", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(18.dp)) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("حساب متصل", fontWeight = FontWeight.Bold)
+                            Text("شناسه تلگرام: " + userId.ifBlank { "—" }, color = Color(0xFFB7C2DA))
+                            Text("هسته: Drn AI 4.1.33", color = Color(0xFFB7C2DA))
+                            Text("اتصال محلی: 127.0.0.1:8765", color = Color(0xFFB7C2DA))
+                            OutlinedButton(onClick = {
+                                scope.launch {
+                                    try { api("/auth/logout", "POST") } catch (_: Exception) { }
+                                    clearToken(); token = null; userId = ""; balance = "—"; lines.clear(); conversations.clear()
+                                    status = "از حساب خارج شدید."
+                                }
+                            }, modifier = Modifier.fillMaxWidth()) { Text("خروج از حساب") }
+                        }
+                    }
+                    Text("قابلیت‌های فایل، تحلیل تصویر ورودی و دستیار صوتی در فازهای بعدی با API سازگار اضافه می‌شوند.",
+                        color = Color(0xFF9BA7C4), fontSize = 12.sp)
                 }
             }
             Spacer(Modifier.height(10.dp))
