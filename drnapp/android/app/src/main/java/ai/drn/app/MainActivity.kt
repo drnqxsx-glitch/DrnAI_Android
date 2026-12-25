@@ -321,7 +321,10 @@ private fun DrnApp(context:Context){
                             attachments.forEach{attachmentIds.put(it.id)}
                             val result=withContext(Dispatchers.IO){api.call("/chat","POST",JSONObject().put("text",text).put("model",selectedModel).put("conversation_id",conversationId).put("web_search",webSearch).put("deep_research",deepResearch).put("thinking",thinking).put("attachments",attachmentIds))}
                             messages=messages+ChatLine(false,result.optString("answer"));attachments=emptyList()
-                            attachmentIds.forEach{attachmentId->try{withContext(Dispatchers.IO){api.call("/files/"+attachmentId,"DELETE")}}catch(_:Exception){}}
+                            for(i in 0 until attachmentIds.length()){
+                                val attachmentId=attachmentIds.optString(i)
+                                try{withContext(Dispatchers.IO){api.call("/files/"+attachmentId,"DELETE")}}catch(_:Exception){}
+                            }
                             notice="هزینه واقعی پاسخ: "+result.optDouble("wallet_charged")+" توکن Drn";refreshMe();refreshChats()
                         }},
                         onVoice={
