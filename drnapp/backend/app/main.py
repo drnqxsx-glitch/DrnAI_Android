@@ -207,6 +207,15 @@ def chat_history(cid:int,uid:int=Depends(auth)):
         if not c.execute("SELECT 1 FROM app_conversations WHERE id=? AND user_id=?",(cid,uid)).fetchone(): raise HTTPException(404,"گفت‌وگو پیدا نشد.")
         rows=c.execute("SELECT role,content,created_at FROM app_chat_messages WHERE conversation_id=? AND user_id=? ORDER BY id",(cid,uid)).fetchall()
     return {"items":[dict(r) for r in rows]}
+@app.delete("/chats/{cid}")
+def delete_chat(cid:int,uid:int=Depends(auth)):
+    with db() as c:
+        exists=c.execute("SELECT 1 FROM app_conversations WHERE id=? AND user_id=?",(cid,uid)).fetchone()
+        if not exists:
+            raise HTTPException(404,"گفت‌وگو پیدا نشد.")
+        c.execute("DELETE FROM app_chat_messages WHERE conversation_id=? AND user_id=?",(cid,uid))
+        c.execute("DELETE FROM app_conversations WHERE id=? AND user_id=?",(cid,uid))
+    return {"ok":True}
 async def make_messages(uid,cid,prompt,req):
     plan=core.current_subscription_plan(uid)
     if req.deep_research and plan not in ("pro","max"): raise HTTPException(403,"Deep Research به Pro یا MAX نیاز دارد.")
