@@ -371,13 +371,6 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                     }
                 }
                 Spacer(Modifier.height(12.dp))
-                NavigationBar(containerColor = Color(0xFF101A2B), tonalElevation = 0.dp) {
-                    NavigationBarItem(selected = tab == "chat", onClick = { tab = "chat" }, icon = { Icon(Icons.Default.Chat, null) }, label = { Text("چت") })
-                    NavigationBarItem(selected = tab == "history", onClick = { tab = "history"; scope.launch { try { loadConversations() } catch (e: Exception) { status = e.message ?: "خطا" } } }, icon = { Icon(Icons.Default.History, null) }, label = { Text("تاریخچه") })
-                    NavigationBarItem(selected = tab == "tools", onClick = { tab = "tools" }, icon = { Icon(Icons.Default.Build, null) }, label = { Text("ابزارها") })
-                    NavigationBarItem(selected = tab == "wallet", onClick = { tab = "wallet" }, icon = { Icon(Icons.Default.AccountBalanceWallet, null) }, label = { Text("کیف پول") })
-                    NavigationBarItem(selected = tab == "settings", onClick = { tab = "settings" }, icon = { Icon(Icons.Default.Settings, null) }, label = { Text("تنظیمات") })
-                }
                 Spacer(Modifier.height(10.dp))
                 if (tab == "chat") {
                     LazyColumn(
@@ -650,6 +643,14 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                         color = Color(0xFF9BA7C4), fontSize = 12.sp)
                 }
             }
+            NavigationBar(containerColor = Color(0xFF101A2B), tonalElevation = 0.dp) {
+                NavigationBarItem(selected = tab == "chat", onClick = { tab = "chat" }, icon = { Icon(Icons.Default.Chat, null) }, label = { Text("چت") })
+                NavigationBarItem(selected = tab == "history", onClick = { tab = "history"; scope.launch { try { loadConversations() } catch (e: Exception) { status = e.message ?: "خطا" } } }, icon = { Icon(Icons.Default.History, null) }, label = { Text("تاریخچه") })
+                NavigationBarItem(selected = tab == "tools", onClick = { tab = "tools" }, icon = { Icon(Icons.Default.Build, null) }, label = { Text("ابزارها") })
+                NavigationBarItem(selected = tab == "wallet", onClick = { tab = "wallet" }, icon = { Icon(Icons.Default.AccountBalanceWallet, null) }, label = { Text("کیف پول") })
+                NavigationBarItem(selected = tab == "settings", onClick = { tab = "settings" }, icon = { Icon(Icons.Default.Settings, null) }, label = { Text("تنظیمات") })
+            }
+
             Spacer(Modifier.height(10.dp))
             Text(status, color = Color(0xFF9BA7C4), fontSize = 12.sp)
             if (token != null) {
