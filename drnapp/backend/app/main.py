@@ -231,8 +231,10 @@ async def make_messages(uid,cid,prompt,req):
     elif req.web_search: hits=await core.perform_paid_web_search(prompt)
     if hits: msgs=[msgs[0],core.build_web_search_context_message(prompt,hits)]+msgs[1:]
     attachment_text = attachment_context(uid, cid, req.attachments)
+    user_content = prompt
     if attachment_text:
-        msgs.append({"role":"system","content":"فایل‌های پیوست‌شده کاربر را تحلیل کن. محتوای استخراج‌شده در ادامه آمده است؛ نام فایل‌ها را در پاسخ ذکر کن و محدودیت استخراج را شفاف بگو.\\n\\n"+attachment_text})
+        user_content += "\\n\\nفایل‌های پیوست‌شده کاربر را تحلیل کن. نام فایل‌ها را در پاسخ ذکر کن و محدودیت استخراج را شفاف بگو.\\n\\n" + attachment_text
+    msgs.append({"role":"user","content":user_content})
     return msgs,hits
 @app.post("/chat")
 async def chat(req:ChatIn,uid:int=Depends(auth)):
