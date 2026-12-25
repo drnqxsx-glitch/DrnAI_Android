@@ -520,9 +520,9 @@ private fun SettingsHubScreen(preferences:JSONObject,busy:Boolean,onSave:(JSONOb
         Text("دستورالعمل‌های اختصاصی",color=InkText,fontSize=12.sp,modifier=Modifier.padding(top=12.dp,bottom=6.dp))
         OutlinedTextField(value=instructions,onValueChange={instructions=it.take(3000)},modifier=Modifier.fillMaxWidth(),minLines=4,maxLines=7,placeholder={Text("مثلاً: پاسخ‌ها را فارسی، دقیق و همراه مثال بنویس.")},supportingText={Text(instructions.length.toString()+"/3000 نویسه")})
         Text("سبک پاسخ",color=InkText,fontSize=12.sp,modifier=Modifier.padding(top=14.dp))
-        Box { TextButton(onClick={styleMenu=true}){Text(styleLabels[style]?:style,color=Mint);Icon(Icons.Default.ExpandMore,null,tint=Mint)};DropdownMenu(styleMenu,{styleMenu=false}){styleLabels.forEach{(key,value)->DropdownMenuItem(text={Text(value)},onClick={style={key};styleMenu=false})}} }
+        Box { TextButton(onClick={styleMenu=true}){Text(styleLabels[style]?:style,color=Mint);Icon(Icons.Default.ExpandMore,null,tint=Mint)};DropdownMenu(styleMenu,{styleMenu=false}){styleLabels.forEach{(key,value)->DropdownMenuItem(text={Text(value)},onClick={style=key;styleMenu=false})}} }
         Text("زبان پاسخ",color=InkText,fontSize=12.sp,modifier=Modifier.padding(top=8.dp))
-        Box { TextButton(onClick={languageMenu=true}){Text(languageLabels[language]?:language,color=Mint);Icon(Icons.Default.ExpandMore,null,tint=Mint)};DropdownMenu(languageMenu,{languageMenu=false}){languageLabels.forEach{(key,value)->DropdownMenuItem(text={Text(value)},onClick={language={key};languageMenu=false})}} }
+        Box { TextButton(onClick={languageMenu=true}){Text(languageLabels[language]?:language,color=Mint);Icon(Icons.Default.ExpandMore,null,tint=Mint)};DropdownMenu(languageMenu,{languageMenu=false}){languageLabels.forEach{(key,value)->DropdownMenuItem(text={Text(value)},onClick={language=key;languageMenu=false})}} }
         Spacer(Modifier.height(14.dp))
         PrimaryButton("ذخیره تنظیمات",busy,{onSave(JSONObject().put("custom_instructions",instructions).put("response_style",style).put("response_language",language))})
         Spacer(Modifier.height(22.dp));HorizontalDivider(color=Hairline);Spacer(Modifier.height(14.dp))
