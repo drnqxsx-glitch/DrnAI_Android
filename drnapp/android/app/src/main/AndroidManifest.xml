@@ -3,6 +3,7 @@
     <application
         android:allowBackup="false"
         android:label="Drn AI"
+        android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:usesCleartextTraffic="true">
         <activity android:name=".MainActivity" android:exported="true">
