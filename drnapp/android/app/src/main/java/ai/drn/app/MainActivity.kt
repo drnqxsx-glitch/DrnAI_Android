@@ -2,6 +2,8 @@ package ai.drn.app
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
 import android.app.Activity
 import android.speech.RecognizerIntent
 import android.os.Bundle
@@ -35,6 +37,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -55,7 +58,7 @@ class MainActivity:ComponentActivity(){
         super.onCreate(savedInstanceState)
         window.statusBarColor=android.graphics.Color.rgb(11,18,32)
         window.navigationBarColor=android.graphics.Color.rgb(11,18,32)
-        setContent { DrnApp(this) }
+        setContent { CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) { DrnApp(this) } }
     }
 }
 
@@ -79,6 +82,26 @@ private class DrnApi(private val store:SecureStore){
     fun token()=store.get("token")
     fun saveToken(v:String)=store.put("token",v)
     fun clearToken()=store.remove("token")
+    fun uploadDocument(context:Context, uri:Uri, conversationId:Long):JSONObject {
+        val resolver=context.contentResolver
+        var filename="document"
+        resolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use { cursor ->
+            if(cursor.moveToFirst()) filename=cursor.getString(0)?:filename
+        }
+        val mime=resolver.getType(uri)?: "application/octet-stream"
+        val bytes=resolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IllegalStateException("خواندن فایل انتخاب‌شده ممکن نشد.")
+        if(bytes.size>15*1024*1024) throw IllegalStateException("حداکثر حجم هر فایل ۱۵ مگابایت است.")
+        val body=MultipartBody.Builder().setType(MultipartBody.FORM)
+            .addFormDataPart("file",filename,bytes.toRequestBody(mime.toMediaType())).build()
+        val request=Request.Builder().url(base()+"/files?conversation_id="+conversationId)
+            .header("Accept","application/json").header("Authorization","Bearer "+token()).post(body).build()
+        client.newCall(request).execute().use { response ->
+            val raw=response.body?.string().orEmpty()
+            val obj=try{JSONObject(raw)}catch(_:Exception){JSONObject()}
+            if(!response.isSuccessful) throw IllegalStateException(obj.optString("detail").ifBlank{"خطای بارگذاری فایل "+response.code})
+            return obj
+        }
+    }
     fun call(path:String,method:String="GET",body:JSONObject?=null,authorized:Boolean=true):JSONObject{
         val root=base()
         if(!root.startsWith("https://")&&!root.startsWith("http://")) throw IllegalStateException("آدرس API را وارد کنید.")
@@ -95,6 +118,7 @@ private class DrnApi(private val store:SecureStore){
 }
 
 private data class ChatLine(val user:Boolean,val text:String)
+private data class AttachmentOption(val id:String,val filename:String,val sizeBytes:Long)
 private data class ModelOption(val id:String,val name:String,val tier:String,val allowed:Boolean,val required:String)
 private data class PlanOption(val id:String,val price:Int,val textLimit:Int,val imageLimit:Int,val grant:Double)
 
@@ -122,6 +146,7 @@ private fun DrnApp(context:Context){
     var conversationId by remember{mutableStateOf(0L)}
     var messages by remember{mutableStateOf(emptyList<ChatLine>())}
     var prompt by remember{mutableStateOf("")}
+    var attachments by remember{mutableStateOf(emptyList<AttachmentOption>())}
     val voiceLauncher=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){ result ->
         if(result.resultCode==Activity.RESULT_OK){
             val spoken=result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
