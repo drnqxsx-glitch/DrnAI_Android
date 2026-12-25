@@ -101,12 +101,6 @@ private fun DrnApp(context:Context){
     val store=remember{SecureStore(context)}
     val api=remember{DrnApi(store)}
     val scope=rememberCoroutineScope()
-    val voiceLauncher=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){ result ->
-        if(result.resultCode==Activity.RESULT_OK){
-            val spoken=result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
-            if(spoken.isNotBlank()) prompt=listOf(prompt.trim(),spoken).filter{it.isNotBlank()}.joinToString(" ")
-        }
-    }
     var apiBase by remember{mutableStateOf(api.base().ifBlank{"http://127.0.0.1:8765"})}
     var logged by remember{mutableStateOf(api.token().isNotBlank())}
     var linked by remember{mutableStateOf(false)}
@@ -126,6 +120,12 @@ private fun DrnApp(context:Context){
     var conversationId by remember{mutableStateOf(0L)}
     var messages by remember{mutableStateOf(emptyList<ChatLine>())}
     var prompt by remember{mutableStateOf("")}
+    val voiceLauncher=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){ result ->
+        if(result.resultCode==Activity.RESULT_OK){
+            val spoken=result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
+            if(spoken.isNotBlank()) prompt=listOf(prompt.trim(),spoken).filter{it.isNotBlank()}.joinToString(" ")
+        }
+    }
     var webSearch by remember{mutableStateOf(false)}
     var deepResearch by remember{mutableStateOf(false)}
     var thinking by remember{mutableStateOf(false)}
