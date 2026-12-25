@@ -16,7 +16,6 @@ class MessageEdit(BaseModel):
 class PreferencesIn(BaseModel):
     custom_instructions: str = Field(default='', max_length=3000)
     response_style: str = Field(default='balanced', max_length=20)
-    response_language: str = Field(default='auto', max_length=10)
 @router.on_event('startup')
 def migrate_chat_metadata():
     with db() as c:
@@ -255,8 +254,6 @@ def list_chat_attachments(cid: int, uid: int = Depends(auth)):
             (cid, uid)
         ).fetchall()
     return {"items": [dict(row) for row in rows]}
-)
-    response_language: str = Field(default='auto', pattern='^(auto|fa|en)
 @router.on_event('startup')
 def migrate_chat_metadata():
     with db() as c:
