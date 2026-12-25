@@ -233,7 +233,7 @@ async def make_messages(uid,cid,prompt,req):
     attachment_text = attachment_context(uid, cid, req.attachments)
     user_content = prompt
     if attachment_text:
-        user_content += "\\n\\nفایل‌های پیوست‌شده کاربر را تحلیل کن. نام فایل‌ها را در پاسخ ذکر کن و محدودیت استخراج را شفاف بگو.\\n\\n" + attachment_text
+        user_content += "\n\nفایل‌های پیوست‌شده کاربر را تحلیل کن. نام فایل‌ها را در پاسخ ذکر کن و محدودیت استخراج را شفاف بگو.\n\n" + attachment_text
     msgs.append({"role":"user","content":user_content})
     return msgs,hits
 @app.post("/chat")
