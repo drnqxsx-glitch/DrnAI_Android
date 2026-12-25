@@ -55,7 +55,7 @@ def folders(uid: int = Depends(auth)):
         rows = c.execute("SELECT folder,COUNT(*) AS count FROM app_conversations WHERE user_id=? AND folder<>'' GROUP BY folder ORDER BY folder", (uid,)).fetchall()
     return {'items': [dict(x) for x in rows]}
 
-@router.get('/chats')
+@router.get('/chats/search')
 def search_chats(q: str = '', folder: str = '', pinned: Optional[bool] = None, limit: int = 100, uid: int = Depends(auth)):
     limit = max(1, min(int(limit), 200))
     sql = "SELECT c.id,c.title,c.updated_at,COALESCE(c.pinned,0) pinned,COALESCE(c.folder,'') folder,(SELECT content FROM app_chat_messages m WHERE m.conversation_id=c.id AND m.role='user' ORDER BY id DESC LIMIT 1) preview FROM app_conversations c WHERE c.user_id=?"
