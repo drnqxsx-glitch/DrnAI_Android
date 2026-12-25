@@ -34,6 +34,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.asImageBitmap
+import coil.compose.AsyncImage
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.*
 import androidx.security.crypto.EncryptedSharedPreferences
@@ -309,8 +310,9 @@ private fun DrnApp(context:Context){
                             val attachmentIds=JSONArray()
                             attachments.forEach{attachmentIds.put(it.id)}
                             val result=withContext(Dispatchers.IO){api.call("/chat","POST",JSONObject().put("text",text).put("model",selectedModel).put("conversation_id",conversationId).put("web_search",webSearch).put("deep_research",deepResearch).put("thinking",thinking).put("attachments",attachmentIds))}
-                            attachments.forEach{item->withContext(Dispatchers.IO){api.call("/files/${item.id}","DELETE")}}
-                            messages=messages+ChatLine(false,result.optString("answer"));attachments=emptyList();notice="هزینه واقعی پاسخ: "+result.optDouble("wallet_charged")+" توکن Drn";refreshMe();refreshChats()
+                            messages=messages+ChatLine(false,result.optString("answer"));attachments=emptyList()
+                            attachmentIds.forEach{attachmentId->try{withContext(Dispatchers.IO){api.call("/files/"+attachmentId,"DELETE")}}catch(_:Exception){}}
+                            notice="هزینه واقعی پاسخ: "+result.optDouble("wallet_charged")+" توکن Drn";refreshMe();refreshChats()
                         }},
                         onVoice={
                             val intent=Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply{
@@ -755,7 +757,6 @@ private fun SettingsHubScreen(onConnection:()->Unit,onBack:()->Unit){
             }else null
         }catch(_:Exception){null}
     }
-    val localContext=LocalContext.current
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)){
         Text("استودیو تصویر",color=InkText,fontSize=23.sp,fontWeight=FontWeight.Bold)
         Text("هزینه تولید بر اساس مصرف واقعی محاسبه می‌شود.",color=Muted,fontSize=12.sp,modifier=Modifier.padding(vertical=10.dp))
@@ -772,7 +773,7 @@ private fun SettingsHubScreen(onConnection:()->Unit,onBack:()->Unit){
             Spacer(Modifier.height(14.dp))
             when{
                 imageBitmap!=null->Image(bitmap=imageBitmap,contentDescription="تصویر تولیدشده",modifier=Modifier.fillMaxWidth().heightIn(max=480.dp),contentScale=androidx.compose.ui.layout.ContentScale.Fit)
-                result.startsWith("https://")||result.startsWith("http://")->TextButton(onClick={localContext.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(result)))}){Text("باز کردن تصویر تولیدشده",color=Mint)}
+                result.startsWith("https://")||result.startsWith("http://")->AsyncImage(model=result,contentDescription="تصویر تولیدشده",modifier=Modifier.fillMaxWidth().heightIn(max=480.dp))
                 else->Text("خروجی تصویر دریافت شد اما قالب آن قابل نمایش نیست.",color=Muted,fontSize=11.sp)
             }
         }
