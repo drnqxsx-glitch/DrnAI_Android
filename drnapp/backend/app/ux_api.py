@@ -203,3 +203,15 @@ def attachment_context(uid: int, cid: int, ids: list[str]) -> str:
     if len(rows) != len(parsed):
         raise HTTPException(404, "یک یا چند پیوست پیدا نشد یا متعلق به این گفتگو نیست.")
     return "\n\n".join(f"--- فایل: {row['filename']} ---\n{row['extracted_text']}" for row in rows)
+
+
+@router.get("/chats/{cid}/files")
+def list_chat_attachments(cid: int, uid: int = Depends(auth)):
+    with db() as c:
+        if not c.execute("SELECT 1 FROM app_conversations WHERE id=? AND user_id=?", (cid, uid)).fetchone():
+            raise HTTPException(404, "گفتگو پیدا نشد.")
+        rows = c.execute(
+            "SELECT id,filename,content_type,size_bytes FROM app_chat_attachments WHERE conversation_id=? AND user_id=? ORDER BY id",
+            (cid, uid)
+        ).fetchall()
+    return {"items": [dict(row) for row in rows]}
