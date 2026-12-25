@@ -128,6 +128,7 @@ private data class ChatLine(val user:Boolean,val text:String)
 private data class AttachmentOption(val id:String,val filename:String,val sizeBytes:Long)
 private data class ModelOption(val id:String,val name:String,val tier:String,val allowed:Boolean,val required:String)
 private data class PlanOption(val id:String,val price:Int,val textLimit:Int,val imageLimit:Int,val grant:Double)
+private fun planLabel(id:String)=when(id.lowercase()){"free"->"رایگان";"go"->"گو";"plus"->"پلاس";"pro"->"پرو";"max"->"مکس";else->id}
 
 @Composable
 private fun DrnApp(context:Context){
@@ -544,7 +545,7 @@ private fun SettingsHubScreen(onConnection:()->Unit,onBack:()->Unit){
                 DropdownMenu(expanded=menu,onDismissRequest={menu=false}){
                     models.forEach{m->
                         DropdownMenuItem(
-                            text={Column{Text(m.name,color=InkText);if(!m.allowed)Text("نیازمند پلن ${m.required.uppercase()}",color=Muted,fontSize=10.sp)}},
+                            text={Column{Text(m.name,color=InkText);if(!m.allowed)Text("نیازمند پلن ${planLabel(m.required)}",color=Muted,fontSize=10.sp)}},
                             onClick={onModel(m.id);menu=false},enabled=m.allowed,
                             leadingIcon={Icon(if(m.allowed)Icons.Default.CheckCircleOutline else Icons.Default.Lock,null,tint=if(m.allowed)Mint else Muted)}
                         )
@@ -640,7 +641,7 @@ private fun SettingsHubScreen(onConnection:()->Unit,onBack:()->Unit){
 @Composable private fun AccountScreen(plan:String,balance:Double,expiry:String,onPlans:()->Unit,onSettings:()->Unit,onLogout:()->Unit){
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp)){
         Text("حساب کاربری",color=InkText,fontSize=23.sp,fontWeight=FontWeight.Bold);Spacer(Modifier.height(12.dp))
-        InfoCard("پلن فعال",plan.uppercase(),"اعتبار تا: ${expiry.take(10).ifBlank{"—"}}")
+        InfoCard("پلن فعال",planLabel(plan),"اعتبار تا: ${expiry.take(10).ifBlank{"—"}}")
         Spacer(Modifier.height(9.dp));InfoCard("کیف پول Drn","${"%.1f".format(balance)} توکن","هزینه مدل‌های پولی جداگانه از کیف پول کسر می‌شود.")
         Spacer(Modifier.height(18.dp));PrimaryButton("مشاهده اشتراک‌ها",false,onPlans);Spacer(Modifier.height(8.dp));PrimaryButton("تنظیمات اتصال",false,onSettings);Spacer(Modifier.height(8.dp));PrimaryButton("خروج از حساب",false,onLogout)
     }
@@ -665,7 +666,7 @@ private fun SettingsHubScreen(onConnection:()->Unit,onBack:()->Unit){
         Text("پلن مناسب استفاده‌ات را انتخاب کن.",color=Muted,fontSize=12.sp,modifier=Modifier.padding(top=5.dp,bottom=12.dp))
         items.forEach{p->Surface(Modifier.fillMaxWidth().padding(bottom=9.dp),color=Panel,shape=RoundedCornerShape(16.dp),border=BorderStroke(1.dp,if(p.id=="pro")Mint.copy(alpha=.45f)else Hairline)){
             Column(Modifier.padding(14.dp)){
-                Row(verticalAlignment=Alignment.CenterVertically){Text(p.id.uppercase(),color=Mint,fontWeight=FontWeight.Bold);Spacer(Modifier.weight(1f));Text(if(p.price==0)"رایگان" else "${p.price} تومان",color=InkText,fontWeight=FontWeight.Bold)}
+                Row(verticalAlignment=Alignment.CenterVertically){Text(planLabel(p.id),color=Mint,fontWeight=FontWeight.Bold);Spacer(Modifier.weight(1f));Text(if(p.price==0)"رایگان" else "${p.price} تومان",color=InkText,fontWeight=FontWeight.Bold)}
                 Text("${p.textLimit} پیام روزانه · ${p.imageLimit} تصویر · ${p.grant} توکن Drn",color=Muted,fontSize=11.sp,modifier=Modifier.padding(vertical=8.dp))
                 if(p.id!="free")TextButton(onClick={onBuy(p.id)},enabled=!busy){Text("خرید اشتراک",color=Mint)}
             }
