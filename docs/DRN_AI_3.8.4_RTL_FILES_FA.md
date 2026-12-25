@@ -27,6 +27,7 @@ Composer از انتخاب فایل با Android Open Document پشتیبانی 
 ## قرارداد API
 - POST /files?conversation_id=<id> — multipart field file
 - DELETE /files/{attachment_id} — حذف پیوست
+- GET /chats/{cid}/files — بازیابی پیوست‌های ارسال‌نشده هنگام بازکردن گفتگو
 - POST /chat — آرایه attachments شامل شناسه پیوست‌های همان گفتگو
 - GET /chats/search?q=<text> — جست‌وجوی عنوان و متن پیام‌ها
 
