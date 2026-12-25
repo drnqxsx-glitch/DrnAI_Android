@@ -792,6 +792,15 @@ private fun AppearanceScreen(onBack:()->Unit){
 }
 @Composable private fun ImageStudioScreen(models:List<ModelOption>,selected:String,onModel:(String)->Unit,prompt:String,onPrompt:(String)->Unit,result:String,busy:Boolean,onGenerate:()->Unit){
     var menu by remember{mutableStateOf(false)}
+    val imageBitmap=remember(result){
+        try{
+            if(result.startsWith("data:image")&&result.contains(",")){
+                val bytes=Base64.decode(result.substringAfter(","),Base64.DEFAULT)
+                BitmapFactory.decodeByteArray(bytes,0,bytes.size)?.asImageBitmap()
+            }else null
+        }catch(_:Exception){null}
+    }
+    val localContext=LocalContext.current
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)){
         Text("استودیو تصویر",color=InkText,fontSize=23.sp,fontWeight=FontWeight.Bold)
         Text("هزینه تولید بر اساس مصرف واقعی محاسبه می‌شود.",color=Muted,fontSize=12.sp,modifier=Modifier.padding(vertical=10.dp))
@@ -804,6 +813,13 @@ private fun AppearanceScreen(onBack:()->Unit){
                 decorationBox={inner->Box{if(prompt.isEmpty())Text("تصویری که می‌خواهی بساز را با جزئیات توصیف کن...",color=Muted);inner()}})
         }
         Spacer(Modifier.height(12.dp));PrimaryButton("ساخت تصویر",busy,onGenerate,selected.isNotBlank())
-        if(result.isNotBlank()){Spacer(Modifier.height(14.dp));Text(if(result.startsWith("data:image"))"تصویر ساخته شد و دریافت شد." else result,color=Mint,fontSize=11.sp)}
+        if(result.isNotBlank()){
+            Spacer(Modifier.height(14.dp))
+            when{
+                imageBitmap!=null->Image(bitmap=imageBitmap,contentDescription="تصویر تولیدشده",modifier=Modifier.fillMaxWidth().heightIn(max=480.dp),contentScale=androidx.compose.ui.layout.ContentScale.Fit)
+                result.startsWith("https://")||result.startsWith("http://")->TextButton(onClick={localContext.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(result)))}){Text("باز کردن تصویر تولیدشده",color=Mint)}
+                else->Text("خروجی تصویر دریافت شد اما قالب آن قابل نمایش نیست.",color=Muted,fontSize=11.sp)
+            }
+        }
     }
 }
