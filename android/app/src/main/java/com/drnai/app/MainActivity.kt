@@ -188,7 +188,7 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
     suspend fun decodeGeneratedImage(value: String): Bitmap? = withContext(Dispatchers.IO) {
         val bytes = when {
             value.startsWith("data:image/") -> Base64.decode(value.substringAfter(","), Base64.DEFAULT)
-            value.startsWith("https://") -> {
+            value.startsWith("https://") || value.startsWith("http://") -> {
                 http.newCall(Request.Builder().url(value).get().build()).execute().use { response ->
                     if (!response.isSuccessful) throw IOException("دریافت تصویر ناموفق بود: HTTP " + response.code)
                     val body = response.body ?: throw IOException("فایل تصویر خالی است.")
