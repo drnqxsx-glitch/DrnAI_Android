@@ -398,7 +398,7 @@ private fun DrnDrawerContent(
                 unselectedTextColor=InkText
             )
         )
-        Text("Drn AI · 3.8.1",color=Muted,fontSize=10.sp,modifier=Modifier.align(Alignment.CenterHorizontally).padding(top=8.dp))
+        Text("Drn AI · 3.8.2",color=Muted,fontSize=10.sp,modifier=Modifier.align(Alignment.CenterHorizontally).padding(top=8.dp))
     }
 }
 
@@ -532,42 +532,96 @@ private fun AppearanceScreen(onBack:()->Unit){
     web:Boolean,onWeb:(Boolean)->Unit,research:Boolean,onResearch:(Boolean)->Unit,thinking:Boolean,onThinking:(Boolean)->Unit,busy:Boolean,
     onSend:()->Unit,onImage:()->Unit,onHistory:()->Unit,onVoice:()->Unit){
     var menu by remember{mutableStateOf(false)}
-    Column(Modifier.fillMaxSize().padding(horizontal=14.dp)){
-        Row(Modifier.fillMaxWidth().padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
-            Column(Modifier.weight(1f)){Text("فضای هوشمند",color=Muted,fontSize=11.sp);Text("گفت‌وگو",color=InkText,fontSize=19.sp,fontWeight=FontWeight.Bold)}
-            Box{TextButton(onClick={menu=true}){Text(models.firstOrNull{it.id==selected}?.name?:"انتخاب مدل",color=Mint)};DropdownMenu(menu,{menu=false}){models.forEach{m->DropdownMenuItem(text={Column{Text(m.name,color=InkText);if(!m.allowed)Text("نیازمند ${m.required.uppercase()}",color=Muted,fontSize=10.sp)}},onClick={onModel(m.id);menu=false},enabled=m.allowed)}}}
+    Column(Modifier.fillMaxSize().padding(horizontal=16.dp)){
+        Row(Modifier.fillMaxWidth().padding(top=7.dp,bottom=12.dp),verticalAlignment=Alignment.CenterVertically){
+            Column(Modifier.weight(1f)){
+                Text("گفت‌وگوی هوشمند",color=Muted,fontSize=11.sp)
+                Text("فضای گفتگو",color=InkText,fontSize=20.sp,fontWeight=FontWeight.Bold)
+            }
+            Box {
+                Surface(onClick={menu=true},color=Panel,shape=RoundedCornerShape(13.dp),border=BorderStroke(1.dp,Hairline)){
+                    Row(Modifier.padding(horizontal=12.dp,vertical=9.dp),verticalAlignment=Alignment.CenterVertically){
+                        Icon(Icons.Default.AutoAwesome,null,tint=Mint,modifier=Modifier.size(16.dp))
+                        Spacer(Modifier.width(7.dp))
+                        Text(models.firstOrNull{it.id==selected}?.name?:"انتخاب مدل",color=InkText,fontSize=12.sp,maxLines=1)
+                        Spacer(Modifier.width(5.dp))
+                        Icon(Icons.Default.ExpandMore,null,tint=Muted)
+                    }
+                }
+                DropdownMenu(expanded=menu,onDismissRequest={menu=false}){
+                    models.forEach{m->
+                        DropdownMenuItem(
+                            text={Column{Text(m.name,color=InkText);if(!m.allowed)Text("نیازمند پلن ${m.required.uppercase()}",color=Muted,fontSize=10.sp)}},
+                            onClick={onModel(m.id);menu=false},enabled=m.allowed,
+                            leadingIcon={Icon(if(m.allowed)Icons.Default.CheckCircleOutline else Icons.Default.Lock,null,tint=if(m.allowed)Mint else Muted)}
+                        )
+                    }
+                }
+            }
         }
         if(messages.isEmpty()){
-            Spacer(Modifier.weight(.35f));BrandMark();Spacer(Modifier.height(18.dp))
-            Text("از کجا شروع کنیم؟",color=InkText,fontSize=24.sp,fontWeight=FontWeight.Bold,modifier=Modifier.align(Alignment.CenterHorizontally))
-            Text("ایده‌ات را بنویس؛ Drn AI همراهت است.",color=Muted,fontSize=12.sp,modifier=Modifier.align(Alignment.CenterHorizontally).padding(top=7.dp))
-            Spacer(Modifier.weight(.5f))
-        }else{
-            LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(14.dp),contentPadding=PaddingValues(vertical=12.dp)){
-                items(messages){line->Row(Modifier.fillMaxWidth(),horizontalArrangement=if(line.user)Arrangement.End else Arrangement.Start){
-                    Surface(color=if(line.user)Panel2 else Color.Transparent,shape=RoundedCornerShape(16.dp),border=if(line.user)BorderStroke(1.dp,Hairline)else null,modifier=Modifier.widthIn(max=320.dp)){
-                        Text(line.text,color=InkText,fontSize=14.sp,lineHeight=22.sp,modifier=Modifier.padding(13.dp))
+            Column(Modifier.weight(1f).fillMaxWidth(),verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally){
+                BrandMark()
+                Spacer(Modifier.height(20.dp))
+                Text("از کجا شروع کنیم؟",color=InkText,fontSize=24.sp,fontWeight=FontWeight.Bold)
+                Text("هر چیزی در ذهن داری، اینجا بنویس.",color=Muted,fontSize=13.sp,modifier=Modifier.padding(top=7.dp,bottom=22.dp))
+                listOf("یک موضوع را برایم توضیح بده","برایم ایده‌های تازه پیدا کن","متن من را بهتر و حرفه‌ای‌تر کن").forEach{suggestion->
+                    Surface(Modifier.fillMaxWidth().padding(vertical=4.dp).clickable{onPrompt(suggestion)},color=Panel,shape=RoundedCornerShape(14.dp),border=BorderStroke(1.dp,Hairline)){
+                        Row(Modifier.padding(horizontal=14.dp,vertical=13.dp),verticalAlignment=Alignment.CenterVertically){
+                            Icon(Icons.Default.AutoAwesome,null,tint=Mint,modifier=Modifier.size(17.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Text(suggestion,color=InkText,fontSize=12.sp,modifier=Modifier.weight(1f))
+                            Icon(Icons.Default.ArrowOutward,null,tint=Muted,modifier=Modifier.size(15.dp))
+                        }
                     }
-                }}
+                }
+            }
+        }else{
+            LazyColumn(Modifier.weight(1f).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(17.dp),contentPadding=PaddingValues(top=8.dp,bottom=14.dp)){
+                items(messages){line->
+                    if(line.user){
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
+                            Surface(color=Panel2,shape=RoundedCornerShape(topStart=18.dp,topEnd=5.dp,bottomStart=18.dp,bottomEnd=18.dp),border=BorderStroke(1.dp,Hairline),modifier=Modifier.widthIn(max=320.dp)){
+                                Text(line.text,color=InkText,fontSize=14.sp,lineHeight=23.sp,modifier=Modifier.padding(horizontal=15.dp,vertical=12.dp))
+                            }
+                        }
+                    }else{
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.Top){
+                            Box(Modifier.size(27.dp).clip(RoundedCornerShape(9.dp)).background(Panel2),contentAlignment=Alignment.Center){Text("D",color=Mint,fontWeight=FontWeight.Black,fontSize=16.sp)}
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)){
+                                Text("Drn AI",color=Mint,fontWeight=FontWeight.SemiBold,fontSize=12.sp,modifier=Modifier.padding(bottom=5.dp))
+                                Text(line.text,color=InkText,fontSize=14.sp,lineHeight=23.sp)
+                            }
+                        }
+                    }
+                }
             }
         }
         if(plan in listOf("plus","pro","max")){
-            Row(horizontalArrangement=Arrangement.spacedBy(5.dp)){
-                FilterChip(web,{onWeb(!web)},label={Text("وب‌سرچ")})
-                if(plan in listOf("pro","max")){FilterChip(research,{onResearch(!research)},label={Text("Deep Research")});FilterChip(thinking,{onThinking(!thinking)},label={Text("تفکر")})}
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom=4.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                FilterChip(selected=web,onClick={onWeb(!web)},label={Text("وب‌سرچ")},leadingIcon={Icon(Icons.Default.Language,null,modifier=Modifier.size(16.dp))})
+                if(plan in listOf("pro","max")){
+                    FilterChip(selected=research,onClick={onResearch(!research)},label={Text("پژوهش عمیق")})
+                    FilterChip(selected=thinking,onClick={onThinking(!thinking)},label={Text("تفکر")})
+                }
             }
         }
-        Surface(Modifier.fillMaxWidth().padding(vertical=12.dp),color=Panel,shape=RoundedCornerShape(22.dp),border=BorderStroke(1.dp,Hairline)){
-            Column(Modifier.padding(10.dp)){
-                BasicTextField(prompt,onPrompt,Modifier.fillMaxWidth().defaultMinSize(minHeight=54.dp).padding(6.dp),
-                    textStyle=androidx.compose.ui.text.TextStyle(color=InkText,fontSize=14.sp),
-                    decorationBox={inner->Box{if(prompt.isEmpty())Text("پیامت را برای Drn AI بنویس...",color=Muted);inner()}})
+        Surface(Modifier.fillMaxWidth().padding(top=7.dp,bottom=10.dp),color=Panel,shape=RoundedCornerShape(23.dp),border=BorderStroke(1.dp,Hairline)){
+            Column(Modifier.padding(start=12.dp,end=9.dp,top=10.dp,bottom=7.dp)){
+                BasicTextField(prompt,onPrompt,Modifier.fillMaxWidth().defaultMinSize(minHeight=48.dp).padding(horizontal=4.dp,vertical=5.dp),
+                    textStyle=androidx.compose.ui.text.TextStyle(color=InkText,fontSize=14.sp,lineHeight=22.sp),
+                    decorationBox={inner->Box{if(prompt.isEmpty())Text("پیامت را بنویس...",color=Muted);inner()}})
                 Row(verticalAlignment=Alignment.CenterVertically){
-                    TextButton(onClick=onVoice){Icon(Icons.Default.Mic,null,tint=Mint);Text("صدا",color=Muted)}
-                    TextButton(onClick=onImage){Icon(Icons.Default.Image,null,tint=Mint);Text("تصویر",color=Muted)}
-                    TextButton(onClick=onHistory){Icon(Icons.Default.History,null,tint=Muted);Text("تاریخچه",color=Muted)}
+                    IconButton(onClick=onImage){Icon(Icons.Default.AddPhotoAlternate,null,tint=Muted)}
+                    IconButton(onClick=onVoice){Icon(Icons.Default.Mic,null,tint=Muted)}
+                    Text("ابزارها",color=Muted,fontSize=11.sp)
                     Spacer(Modifier.weight(1f))
-                    IconButton(onClick=onSend,enabled=prompt.isNotBlank()&&!busy){if(busy)CircularProgressIndicator(Modifier.size(20.dp),color=Mint,strokeWidth=2.dp)else Icon(Icons.Default.ArrowUpward,null,tint=Mint)}
+                    Text(if(busy)"در حال پردازش" else "ارسال",color=Muted,fontSize=10.sp,modifier=Modifier.padding(end=7.dp))
+                    IconButton(onClick=onSend,enabled=prompt.isNotBlank()&&!busy,modifier=Modifier.size(39.dp).clip(CircleShape).background(if(prompt.isNotBlank()&&!busy)Mint else Panel2)){
+                        if(busy)CircularProgressIndicator(Modifier.size(18.dp),color=Mint,strokeWidth=2.dp)
+                        else Icon(Icons.Default.ArrowUpward,null,tint=if(prompt.isNotBlank())Bg else Muted)
+                    }
                 }
             }
         }
@@ -617,11 +671,46 @@ private fun AppearanceScreen(onBack:()->Unit){
     }
 }
 @Composable private fun HistoryScreen(chats:List<JSONObject>,busy:Boolean,onRefresh:()->Unit,onSelect:(Long)->Unit,onNew:()->Unit){
-    Column(Modifier.fillMaxSize().padding(15.dp)){
-        Row(verticalAlignment=Alignment.CenterVertically){Text("تاریخچه گفتگوها",color=InkText,fontSize=22.sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f));IconButton(onClick=onRefresh){Icon(Icons.Default.Refresh,null,tint=Mint)};IconButton(onClick=onNew){Icon(Icons.Default.Add,null,tint=Mint)}}
-        LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp)){items(chats){c->Surface(Modifier.fillMaxWidth().clickable{onSelect(c.optLong("id"))},color=Panel,shape=RoundedCornerShape(14.dp)){
-            Column(Modifier.padding(13.dp)){Text(c.optString("title"),color=InkText,fontWeight=FontWeight.SemiBold);Text(c.optString("preview"),color=Muted,fontSize=11.sp,maxLines=2)}
-        }}}
+    var query by remember{mutableStateOf("")}
+    val filtered=chats.filter{it.optString("title").contains(query,true)||it.optString("preview").contains(query,true)}
+    Column(Modifier.fillMaxSize().padding(horizontal=16.dp,vertical=10.dp)){
+        Row(verticalAlignment=Alignment.CenterVertically){
+            Column(Modifier.weight(1f)){Text("کتابخانه گفتگو",color=Muted,fontSize=11.sp);Text("تاریخچه",color=InkText,fontSize=23.sp,fontWeight=FontWeight.Bold)}
+            IconButton(onClick=onRefresh,enabled=!busy){Icon(Icons.Default.Refresh,null,tint=Mint)}
+            IconButton(onClick=onNew){Icon(Icons.Default.Add,null,tint=Mint)}
+        }
+        Spacer(Modifier.height(13.dp))
+        Surface(Modifier.fillMaxWidth(),color=Panel,shape=RoundedCornerShape(14.dp),border=BorderStroke(1.dp,Hairline)){
+            Row(Modifier.padding(horizontal=13.dp,vertical=11.dp),verticalAlignment=Alignment.CenterVertically){
+                Icon(Icons.Default.Search,null,tint=Muted)
+                Spacer(Modifier.width(9.dp))
+                BasicTextField(query,{query=it},Modifier.weight(1f),textStyle=androidx.compose.ui.text.TextStyle(color=InkText,fontSize=13.sp),decorationBox={inner->Box{if(query.isEmpty())Text("جستجو در گفتگوها",color=Muted);inner()}})
+                if(query.isNotEmpty())IconButton(onClick={query=""},modifier=Modifier.size(24.dp)){Icon(Icons.Default.Close,null,tint=Muted)}
+            }
+        }
+        Text("${filtered.size} گفتگو",color=Muted,fontSize=11.sp,modifier=Modifier.padding(vertical=12.dp))
+        if(filtered.isEmpty()){
+            Column(Modifier.fillMaxWidth().weight(1f),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
+                Icon(Icons.Default.Forum,null,tint=Muted,modifier=Modifier.size(38.dp))
+                Text(if(query.isBlank())"هنوز گفتگویی ثبت نشده است." else "نتیجه‌ای پیدا نشد.",color=Muted,fontSize=13.sp,modifier=Modifier.padding(top=12.dp))
+            }
+        }else{
+            LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(bottom=12.dp)){
+                items(filtered){c->
+                    Surface(Modifier.fillMaxWidth().clickable{onSelect(c.optLong("id"))},color=Panel,shape=RoundedCornerShape(15.dp),border=BorderStroke(1.dp,Hairline)){
+                        Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically){
+                            Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(Panel2),contentAlignment=Alignment.Center){Icon(Icons.Default.ChatBubbleOutline,null,tint=Mint)}
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)){
+                                Text(c.optString("title").ifBlank{"گفتگوی بدون عنوان"},color=InkText,fontWeight=FontWeight.SemiBold,fontSize=13.sp,maxLines=1)
+                                Text(c.optString("preview"),color=Muted,fontSize=11.sp,maxLines=2,modifier=Modifier.padding(top=4.dp))
+                            }
+                            Icon(Icons.Default.ChevronRight,null,tint=Muted)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 @Composable private fun ImageStudioScreen(models:List<ModelOption>,selected:String,onModel:(String)->Unit,prompt:String,onPrompt:(String)->Unit,result:String,busy:Boolean,onGenerate:()->Unit){
