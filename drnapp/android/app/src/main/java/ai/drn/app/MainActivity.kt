@@ -295,7 +295,7 @@ private fun DrnApp(context:Context){
                         onOpen={if(paymentUrl.isNotBlank())context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(paymentUrl)))},
                         onSubmit={task{withContext(Dispatchers.IO){api.call("/payments/$invoiceId/submit","POST")};notice="پرداخت برای بررسی ثبت شد."}}
                     )
-                    "history"->HistoryScreen(chats,busy,{task{refreshChats()}},{q->scope.launch{delay(350);try{refreshChats(q)}catch(e:Exception){error=e.message?:"جستجو ناموفق بود"}}},{id->task{loadChat(id);page="chat"}},{task{val o=withContext(Dispatchers.IO){api.call("/chats","POST")};conversationId=o.optLong("id");messages=emptyList();page="chat"}},{id,p->task{withContext(Dispatchers.IO){api.call("/chats/$id","PATCH",JSONObject().put("pinned",p))};refreshChats()}},{id,f->task{withContext(Dispatchers.IO){api.call("/chats/$id","PATCH",JSONObject().put("folder",f))};refreshChats()}})
+                    "history"->HistoryScreen(chats,busy,{task{refreshChats()}},{q->scope.launch{delay(350);try{refreshChats(q)}catch(e:Exception){error=e.message?:"جستجو ناموفق بود"}}},{id->task{loadChat(id);page="chat"}},{task{val o=withContext(Dispatchers.IO){api.call("/chats","POST")};conversationId=o.optLong("id");messages=emptyList();page="chat"}},{id,p->task{withContext(Dispatchers.IO){api.call("/chats/$id","PATCH",JSONObject().put("pinned",p))};refreshChats()}},{id,f->task{withContext(Dispatchers.IO){api.call("/chats/$id","PATCH",JSONObject().put("folder",f))};refreshChats()}},{id->task{withContext(Dispatchers.IO){api.call("/chats/$id","DELETE")};refreshChats()}})
                     "image"->ImageStudioScreen(imageModels,selectedImageModel,{selectedImageModel=it},imagePrompt,{imagePrompt=it},imageResult,busy){
                         task{
                             val obj=withContext(Dispatchers.IO){api.call("/images/generate","POST",JSONObject().put("prompt",imagePrompt).put("model",selectedImageModel))}
@@ -678,12 +678,16 @@ private fun SettingsHubScreen(onConnection:()->Unit,onBack:()->Unit){
         }
     }
 }
-@Composable private fun HistoryScreen(chats:List<JSONObject>,busy:Boolean,onRefresh:()->Unit,onSearch:(String)->Unit,onSelect:(Long)->Unit,onNew:()->Unit,onPin:(Long,Boolean)->Unit,onFolder:(Long,String)->Unit){
+@Composable private fun HistoryScreen(chats:List<JSONObject>,busy:Boolean,onRefresh:()->Unit,onSearch:(String)->Unit,onSelect:(Long)->Unit,onNew:()->Unit,onPin:(Long,Boolean)->Unit,onFolder:(Long,String)->Unit,onDelete:(Long)->Unit){
     var query by remember{mutableStateOf("")}
     var folderTarget by remember{mutableStateOf(0L)}
     var folderName by remember{mutableStateOf("")}
+    var selectedFolder by remember{mutableStateOf("")}
+    var pinnedOnly by remember{mutableStateOf(false)}
+    var deleteTarget by remember{mutableStateOf(0L)}
     LaunchedEffect(query){delay(300);onSearch(query)}
-    val filtered=chats.filter{it.optString("title").contains(query,true)||it.optString("preview").contains(query,true)}
+    val folders=chats.map{it.optString("folder")}.filter{it.isNotBlank()}.distinct().sorted()
+    val filtered=chats.filter{(selectedFolder.isBlank()||it.optString("folder")==selectedFolder)&&(!pinnedOnly||it.optBoolean("pinned"))}
     Column(Modifier.fillMaxSize().padding(horizontal=16.dp,vertical=10.dp)){
         Row(verticalAlignment=Alignment.CenterVertically){
             Column(Modifier.weight(1f)){Text("کتابخانه گفتگو",color=Muted,fontSize=11.sp);Text("تاریخچه",color=InkText,fontSize=23.sp,fontWeight=FontWeight.Bold)}
@@ -699,7 +703,12 @@ private fun SettingsHubScreen(onConnection:()->Unit,onBack:()->Unit){
                 if(query.isNotEmpty())IconButton(onClick={query=""},modifier=Modifier.size(24.dp)){Icon(Icons.Default.Close,null,tint=Muted)}
             }
         }
-        Text("${filtered.size} گفتگو",color=Muted,fontSize=11.sp,modifier=Modifier.padding(vertical=12.dp))
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top=10.dp),horizontalArrangement=Arrangement.spacedBy(7.dp)){
+            FilterChip(selected=selectedFolder.isBlank(),onClick={selectedFolder=""},label={Text("همه")})
+            FilterChip(selected=pinnedOnly,onClick={pinnedOnly=!pinnedOnly},label={Text("سنجاق‌شده")})
+            folders.forEach{folder->FilterChip(selected=selectedFolder==folder,onClick={selectedFolder=if(selectedFolder==folder)"" else folder},label={Text(folder)})}
+        }
+        Text("\${filtered.size} گفتگو",color=Muted,fontSize=11.sp,modifier=Modifier.padding(vertical=12.dp))
         if(filtered.isEmpty()){
             Column(Modifier.fillMaxWidth().weight(1f),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
                 Icon(Icons.Default.Forum,null,tint=Muted,modifier=Modifier.size(38.dp))
@@ -718,12 +727,16 @@ private fun SettingsHubScreen(onConnection:()->Unit,onBack:()->Unit){
                             }
                             IconButton(onClick={folderTarget=c.optLong("id");folderName=c.optString("folder")}){Icon(Icons.Default.Folder,null,tint=if(c.optString("folder").isNotBlank())Mint else Muted)}
                             IconButton(onClick={onPin(c.optLong("id"),!c.optBoolean("pinned"))}){Icon(Icons.Default.PushPin,null,tint=if(c.optBoolean("pinned"))Mint else Muted)}
+                            IconButton(onClick={deleteTarget=c.optLong("id")}){Icon(Icons.Default.DeleteOutline,null,tint=Muted)}
                             Icon(Icons.Default.ChevronRight,null,tint=Muted)
                         }
                     }
                 }
             }
         }
+    }
+    if(deleteTarget!=0L){
+        AlertDialog(onDismissRequest={deleteTarget=0L},containerColor=Panel,title={Text("حذف گفتگو",color=InkText)},text={Text("این گفتگو و پیام‌های آن حذف شوند؟",color=Muted)},confirmButton={TextButton(onClick={onDelete(deleteTarget);deleteTarget=0L}){Text("حذف",color=Color(0xFFFF9C8D))}},dismissButton={TextButton(onClick={deleteTarget=0L}){Text("انصراف",color=Muted)}})
     }
     if(folderTarget!=0L){
         AlertDialog(onDismissRequest={folderTarget=0L},containerColor=Panel,title={Text("پوشه گفتگو",color=InkText)},
