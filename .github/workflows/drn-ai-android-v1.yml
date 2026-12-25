@@ -21,6 +21,10 @@ jobs:
         run: pip install -r drnapp/backend/requirements.txt
       - name: Compile API and Drn AI 4.1.33 core
         run: python -m py_compile drnapp/backend/app/main.py drnapp/backend/app/ux_api.py drnapp/backend/drn_bot_core.py
+      - name: Import API and verify real upload routes
+        env:
+          PYTHONPATH: drnapp/backend
+        run: python -c "from app.main import app; paths={r.path for r in app.routes}; assert '/files' in paths and '/files/{attachment_id}' in paths and '/chat' in paths; print('API import and upload routes OK')"
 
   build-apk:
     runs-on: ubuntu-latest
