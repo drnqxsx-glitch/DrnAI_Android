@@ -583,7 +583,7 @@ private fun SettingsHubScreen(onConnection:()->Unit,onBack:()->Unit){
             LazyColumn(Modifier.weight(1f).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(17.dp),contentPadding=PaddingValues(top=8.dp,bottom=14.dp)){
                 items(messages){line->
                     if(line.user){
-                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.Start){
                             Surface(color=Panel2,shape=RoundedCornerShape(topStart=18.dp,topEnd=5.dp,bottomStart=18.dp,bottomEnd=18.dp),border=BorderStroke(1.dp,Hairline),modifier=Modifier.widthIn(max=320.dp)){
                                 Text(line.text,color=InkText,fontSize=14.sp,lineHeight=23.sp,modifier=Modifier.padding(horizontal=15.dp,vertical=12.dp))
                             }
