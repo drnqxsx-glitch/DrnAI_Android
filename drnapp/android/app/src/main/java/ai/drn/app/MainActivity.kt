@@ -505,27 +505,77 @@ private fun DrnDrawerContent(
 }
 
 @Composable
-private fun SettingsHubScreen(onConnection:()->Unit,onBack:()->Unit){
+private fun SettingsHubScreen(preferences:JSONObject,busy:Boolean,onSave:(JSONObject)->Unit,onConnection:()->Unit,onBack:()->Unit){
+    var instructions by remember(preferences.toString()){mutableStateOf(preferences.optString("custom_instructions"))}
+    var style by remember(preferences.toString()){mutableStateOf(preferences.optString("response_style","balanced"))}
+    var language by remember(preferences.toString()){mutableStateOf(preferences.optString("response_language","auto"))}
+    var styleMenu by remember{mutableStateOf(false)}
+    var languageMenu by remember{mutableStateOf(false)}
+    val styleLabels=mapOf("balanced" to "متعادل","concise" to "مختصر و مستقیم","detailed" to "مفصل و مرحله‌ای","professional" to "حرفه‌ای","creative" to "خلاقانه")
+    val languageLabels=mapOf("auto" to "خودکار؛ مطابق زبان کاربر","fa" to "فارسی","en" to "انگلیسی")
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp)){
-        Row(verticalAlignment=Alignment.CenterVertically){
-            IconButton(onClick=onBack){Icon(Icons.Default.ArrowBack,null,tint=InkText)}
-            Text("تنظیمات",color=InkText,fontSize=23.sp,fontWeight=FontWeight.Bold)
-        }
-        Text("مدیریت اتصال برنامه به سرور",color=Muted,fontSize=12.sp,modifier=Modifier.padding(start=8.dp,bottom=16.dp))
+        Row(verticalAlignment=Alignment.CenterVertically){IconButton(onClick=onBack){Icon(Icons.Default.ArrowBack,null,tint=InkText)};Text("تنظیمات",color=InkText,fontSize=23.sp,fontWeight=FontWeight.Bold)}
+        Text("شخصی‌سازی رفتار و پاسخ‌های Drn AI",color=Muted,fontSize=12.sp,modifier=Modifier.padding(start=8.dp,bottom=16.dp))
+        Text("شخصی‌سازی",color=Mint,fontSize=14.sp,fontWeight=FontWeight.Bold)
+        Text("دستورالعمل‌های اختصاصی",color=InkText,fontSize=12.sp,modifier=Modifier.padding(top=12.dp,bottom=6.dp))
+        OutlinedTextField(value=instructions,onValueChange={instructions=it.take(3000)},modifier=Modifier.fillMaxWidth(),minLines=4,maxLines=7,placeholder={Text("مثلاً: پاسخ‌ها را فارسی، دقیق و همراه مثال بنویس.")},supportingText={Text(instructions.length.toString()+"/3000 نویسه")})
+        Text("سبک پاسخ",color=InkText,fontSize=12.sp,modifier=Modifier.padding(top=14.dp))
+        Box { TextButton(onClick={styleMenu=true}){Text(styleLabels[style]?:style,color=Mint);Icon(Icons.Default.ExpandMore,null,tint=Mint)};DropdownMenu(styleMenu,{styleMenu=false}){styleLabels.forEach{(key,value)->DropdownMenuItem(text={Text(value)},onClick={style={key};styleMenu=false})}} }
+        Text("زبان پاسخ",color=InkText,fontSize=12.sp,modifier=Modifier.padding(top=8.dp))
+        Box { TextButton(onClick={languageMenu=true}){Text(languageLabels[language]?:language,color=Mint);Icon(Icons.Default.ExpandMore,null,tint=Mint)};DropdownMenu(languageMenu,{languageMenu=false}){languageLabels.forEach{(key,value)->DropdownMenuItem(text={Text(value)},onClick={language={key};languageMenu=false})}} }
+        Spacer(Modifier.height(14.dp))
+        PrimaryButton("ذخیره تنظیمات",busy,{onSave(JSONObject().put("custom_instructions",instructions).put("response_style",style).put("response_language",language))})
+        Spacer(Modifier.height(22.dp));HorizontalDivider(color=Hairline);Spacer(Modifier.height(14.dp))
         Surface(Modifier.fillMaxWidth().clickable(onClick=onConnection),color=Panel,shape=RoundedCornerShape(16.dp),border=BorderStroke(1.dp,Hairline)){
-            Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically){
-                Icon(Icons.Default.Wifi,null,tint=Mint,modifier=Modifier.size(24.dp))
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)){
-                    Text("اتصال و شبکه",color=InkText,fontWeight=FontWeight.SemiBold)
-                    Text("تغییر نشانی سرور و آزمایش اتصال واقعی",color=Muted,fontSize=11.sp)
+            Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.Wifi,null,tint=Mint,modifier=Modifier.size(24.dp));Spacer(Modifier.width(14.dp));Column(Modifier.weight(1f)){Text("اتصال و شبکه",color=InkText,fontWeight=FontWeight.SemiBold);Text("نشانی Backend و آزمایش اتصال",color=Muted,fontSize=11.sp)};Icon(Icons.Default.ChevronRight,null,tint=Muted)}
+        }
+        Text("این ترجیحات در حساب ذخیره می‌شوند و برای گفتگوهای بعدی اعمال خواهند شد.",color=Muted,fontSize=11.sp,lineHeight=18.sp,modifier=Modifier.padding(top=14.dp))
+        Text("Drn AI Android 3.8.5",color=Muted,fontSize=10.sp,modifier=Modifier.padding(top=14.dp))
+    }
+}
+
+@Composable
+private fun WalletScreen(data:JSONObject,busy:Boolean,onRefresh:()->Unit,onPlans:()->Unit,onBack:()->Unit){
+    val transactions=data.optJSONArray("transactions")?:JSONArray()
+    val invoices=data.optJSONArray("invoices")?:JSONArray()
+    val balance=data.optDouble("balance",0.0)
+    val purchased=data.optDouble("purchased",0.0)
+    val spent=data.optDouble("spent",0.0)
+    val statusLabels=mapOf("awaiting_payment" to "در انتظار پرداخت","awaiting_reference" to "در انتظار اطلاعات پرداخت","review" to "در حال بررسی","approved" to "تأیید و شارژ شده","rejected" to "رد شده","expired" to "منقضی","cancelled" to "لغو شده")
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)){
+        Row(verticalAlignment=Alignment.CenterVertically){IconButton(onClick=onBack){Icon(Icons.Default.ArrowBack,null,tint=InkText)};Text("کیف پول Drn",color=InkText,fontSize=23.sp,fontWeight=FontWeight.Bold);Spacer(Modifier.weight(1f));IconButton(onClick=onRefresh,enabled=!busy){Icon(Icons.Default.Refresh,null,tint=Mint)}}
+        Surface(Modifier.fillMaxWidth(),color=Panel,shape=RoundedCornerShape(18.dp),border=BorderStroke(1.dp,Hairline)){
+            Column(Modifier.padding(18.dp)){Text("موجودی قابل‌استفاده",color=Muted,fontSize=12.sp);Text(balance.toString()+" توکن Drn",color=Mint,fontSize=28.sp,fontWeight=FontWeight.Bold,modifier=Modifier.padding(vertical=8.dp));Text("نرخ هر توکن: "+data.optLong("token_price_rial")+" ریال",color=Muted,fontSize=11.sp)}
+        }
+        Spacer(Modifier.height(9.dp));InfoCard("مجموع خرید",purchased.toString()+" توکن","اعتبار خریداری‌شده")
+        Spacer(Modifier.height(9.dp));InfoCard("مجموع مصرف",spent.toString()+" توکن","هزینه استفاده از مدل‌های پولی")
+        if(data.optInt("pending_reconciliations")>0)Text("موارد نیازمند بررسی مالی: "+data.optInt("pending_reconciliations"),color=Color(0xFFFFC078),fontSize=12.sp,modifier=Modifier.padding(vertical=10.dp))
+        Spacer(Modifier.height(12.dp));PrimaryButton("خرید یا تمدید اشتراک",busy,onPlans)
+        Text("اعتبار کیف پول طبق سازوکار ربات با خرید اشتراک اضافه می‌شود؛ هزینه مدل‌های پولی جداگانه از همین موجودی کسر می‌شود.",color=Muted,fontSize=11.sp,lineHeight=18.sp,modifier=Modifier.padding(vertical=12.dp))
+        Text("تراکنش‌های کیف پول",color=InkText,fontSize=16.sp,fontWeight=FontWeight.Bold,modifier=Modifier.padding(vertical=8.dp))
+        if(transactions.length()==0)Text("هنوز تراکنشی ثبت نشده است.",color=Muted,fontSize=12.sp,modifier=Modifier.padding(vertical=12.dp))
+        for(i in 0 until transactions.length()){
+            val tx=transactions.optJSONObject(i)?:continue
+            val delta=tx.optDouble("delta")
+            val positive=delta>=0
+            Surface(Modifier.fillMaxWidth().padding(bottom=7.dp),color=Panel,shape=RoundedCornerShape(13.dp),border=BorderStroke(1.dp,Hairline)){
+                Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically){
+                    Icon(if(positive)Icons.Default.ArrowDownward else Icons.Default.ArrowUpward,null,tint=if(positive)Mint else Color(0xFFFF9C8D))
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)){Text(tx.optString("description").ifBlank{tx.optString("kind")},color=InkText,fontSize=12.sp,maxLines=2);Text(tx.optString("created_at").take(16).replace('T',' '),color=Muted,fontSize=9.sp)}
+                    Text((if(positive)"+" else "")+delta.toString(),color=if(positive)Mint else Color(0xFFFF9C8D),fontWeight=FontWeight.Bold,fontSize=13.sp)
                 }
-                Icon(Icons.Default.ChevronRight,null,tint=Muted)
             }
         }
-        Spacer(Modifier.height(18.dp))
-        Text("نسخه برنامه",color=Muted,fontSize=11.sp)
-        Text("Drn AI Android 3.8.4",color=InkText,fontSize=14.sp,modifier=Modifier.padding(top=5.dp))
+        if(invoices.length()>0){
+            Text("فاکتورهای اخیر",color=InkText,fontSize=16.sp,fontWeight=FontWeight.Bold,modifier=Modifier.padding(vertical=10.dp))
+            for(i in 0 until invoices.length()){
+                val inv=invoices.optJSONObject(i)?:continue
+                Surface(Modifier.fillMaxWidth().padding(bottom=7.dp),color=Panel,shape=RoundedCornerShape(12.dp)){
+                    Column(Modifier.padding(12.dp)){Text("فاکتور #"+inv.optInt("id")+" · "+planLabel(inv.optString("plan")),color=InkText,fontSize=12.sp);Text(inv.optInt("amount_rial").toString()+" ریال · "+(statusLabels[inv.optString("status")]?:inv.optString("status")),color=Muted,fontSize=11.sp,modifier=Modifier.padding(top=4.dp))}
+                }
+            }
+        }
     }
 }
 
