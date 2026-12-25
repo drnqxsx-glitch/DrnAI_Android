@@ -10,8 +10,8 @@ android {
         applicationId = "com.drnai.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 380
-        versionName = "3.7.20"
+        versionCode = 390
+        versionName = "3.9.0"
     }
     buildFeatures { compose = true }
     compileOptions {
@@ -32,5 +32,6 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
+    implementation("io.coil-kt:coil-compose:2.7.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
