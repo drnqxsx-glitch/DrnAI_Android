@@ -524,8 +524,7 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                             }, modifier = Modifier.fillMaxWidth()) { Text("قطع اتصال حساب") }
                         }
                     }
-                }
-            else if (tab == "history") {
+            } else if (tab == "history") {
                 Column(Modifier.weight(1f).fillMaxWidth()) {
                     Text("تاریخچه گفتگوها", fontSize = 22.sp, fontWeight = FontWeight.Bold)
                     Text("مکالمات ذخیره‌شده در حساب متصل شما", color = Color(0xFF9BA7C4), fontSize = 12.sp)
@@ -567,8 +566,7 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                             }
                         }
                     }
-                }
-            else if (tab == "tools") {
+            } else if (tab == "tools") {
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
                     Text("ابزارهای هوشمند", fontSize = 22.sp, fontWeight = FontWeight.Bold)
                     Text("ابزارهای متصل به سرویس واقعی Drn AI", color = Color(0xFF9BA7C4), fontSize = 12.sp)
@@ -650,8 +648,7 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                             TextButton(onClick = { tab = "chat"; deepResearch = true; webSearch = false }) { Text("شروع تحقیق عمیق") }
                         }
                     }
-                }
-            else {
+            } else {
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("تنظیمات", fontSize = 22.sp, fontWeight = FontWeight.Bold)
                     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(18.dp)) {
