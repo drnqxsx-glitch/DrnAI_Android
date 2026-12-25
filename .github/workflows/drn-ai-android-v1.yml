@@ -25,7 +25,7 @@ jobs:
         env:
           PYTHONPATH: drnapp/backend
           ADMIN_ID: "1"
-        run: python -c "from app.main import app; paths={r.path for r in app.routes}; assert '/files' in paths and '/files/{attachment_id}' in paths and '/chat' in paths; print('API import and upload routes OK')"
+        run: python -c "from app.main import app; paths={r.path for r in app.routes}; assert '/files' in paths and '/files/{attachment_id}' in paths and '/chats/{cid}/files' in paths and '/chat' in paths; print('API import and upload routes OK')"
 
   build-apk:
     runs-on: ubuntu-latest
