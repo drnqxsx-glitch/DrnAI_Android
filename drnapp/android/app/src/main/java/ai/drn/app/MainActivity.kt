@@ -271,7 +271,7 @@ private fun DrnApp(context:Context){
     }
     LaunchedEffect(logged){
         if(logged){
-            try{refreshMe();if(linked){refreshModels();refreshChats()}}
+            try{refreshMe();if(linked){refreshSettings();refreshModels();refreshChats()}}
             catch(e:Exception){error=e.message?:"ارتباط با سرور برقرار نشد"}
         }
     }
@@ -313,13 +313,13 @@ private fun DrnApp(context:Context){
                         api.setBase(apiBase)
                         val result=withContext(Dispatchers.IO){api.call("/auth/telegram-login","POST",JSONObject().put("code",pairCode),false)}
                         api.saveToken(result.optString("access_token"));logged=true;linked=true
-                        refreshMe();refreshModels();refreshChats();notice="ورود با حساب تلگرام موفق بود."
+                        refreshMe();refreshSettings();refreshModels();refreshChats();notice="ورود با حساب تلگرام موفق بود."
                     }
                 }
                 !linked->PairScreen(pairCode,{pairCode=it.filter(Char::isDigit).take(8)},busy){
                     task{
                         withContext(Dispatchers.IO){api.call("/auth/link-telegram","POST",JSONObject().put("code",pairCode))}
-                        refreshMe();refreshModels();refreshChats();notice="حساب تلگرام متصل شد."
+                        refreshMe();refreshSettings();refreshModels();refreshChats();notice="حساب تلگرام متصل شد."
                     }
                 }
                 else->when(page){
