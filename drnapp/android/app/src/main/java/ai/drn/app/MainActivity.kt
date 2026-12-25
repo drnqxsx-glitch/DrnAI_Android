@@ -617,7 +617,7 @@ private fun SettingsHubScreen(onConnection:()->Unit,onBack:()->Unit){
                                     Icon(Icons.Default.AttachFile,null,tint=Mint,modifier=Modifier.size(16.dp))
                                     Spacer(Modifier.width(7.dp))
                                     Text(item.filename,color=InkText,fontSize=11.sp,maxLines=1,modifier=Modifier.weight(1f))
-                                    Text((item.sizeBytes/1024).coerceAtLeast(1).toString()+" KB",color=Muted,fontSize=9.sp)
+                                    Text((item.sizeBytes/1024).coerceAtLeast(1).toString()+" کیلوبایت",color=Muted,fontSize=9.sp)
                                     IconButton(onClick={onRemoveAttachment(item)},modifier=Modifier.size(26.dp)){Icon(Icons.Default.Close,null,tint=Muted,modifier=Modifier.size(15.dp))}
                                 }
                             }
@@ -711,7 +711,7 @@ private fun SettingsHubScreen(onConnection:()->Unit,onBack:()->Unit){
             FilterChip(selected=pinnedOnly,onClick={pinnedOnly=!pinnedOnly},label={Text("سنجاق‌شده")})
             folders.forEach{folder->FilterChip(selected=selectedFolder==folder,onClick={selectedFolder=if(selectedFolder==folder)"" else folder},label={Text(folder)})}
         }
-        Text("\${filtered.size} گفتگو",color=Muted,fontSize=11.sp,modifier=Modifier.padding(vertical=12.dp))
+        Text("${filtered.size} گفتگو",color=Muted,fontSize=11.sp,modifier=Modifier.padding(vertical=12.dp))
         if(filtered.isEmpty()){
             Column(Modifier.fillMaxWidth().weight(1f),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
                 Icon(Icons.Default.Forum,null,tint=Muted,modifier=Modifier.size(38.dp))
