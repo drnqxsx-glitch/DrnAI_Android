@@ -1,0 +1,11 @@
+# Changelog
+
+## 4.2.1
+
+- Reworked the Android chat composer into a taller, two-line-minimum message field with the Persian placeholder «پیام وارد کنید».
+- Moved model selection and document attachment controls into a toolbar directly above the message field.
+- Added in-composer model selection using the existing authenticated `GET /v1/models?provider=...` and `POST /v1/models` backend endpoints.
+- Kept paid/non-selectable models read-only in the composer; selectable free providers expose their available model catalog.
+- Kept document upload, attachment removal, conversation history, and message submission behavior intact.
+- Incremented Android `versionCode` to 421 and `versionName` to 4.2.1.
+- Based this work on the `development/4.2.0` branch; no backend or Telegram bot behavior was changed.
