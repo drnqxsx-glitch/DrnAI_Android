@@ -1,7 +1,7 @@
 # Drn AI — Telegram bot and Android companion
 
-Current development target: **4.2.0**  
-Current implementation baseline: **3.7.18** (the 4.2.0 work is in progress on the `development/4.2.0` branch).
+Current development target: **4.2.3**  
+Current implementation baseline: **4.2.0** (chat composer improvements are developed on `feature/chat-composer-4.2.1` (current app version: **4.2.3**), based on `development/4.2.0`).
 
 This repository contains:
 - `bot_source_3.7.18/`: primary Telegram bot source and Termux launch files.
