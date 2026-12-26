@@ -28,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -101,6 +102,10 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
     var userId by remember { mutableStateOf("") }
     var balance by remember { mutableStateOf("—") }
     var model by remember { mutableStateOf("—") }
+    var activeModelId by remember { mutableStateOf("") }
+    var activeModelProvider by remember { mutableStateOf("inferway") }
+    var modelSelectable by remember { mutableStateOf(false) }
+    var modelMenuExpanded by remember { mutableStateOf(false) }
     var selectedCatalogProvider by remember { mutableStateOf("inferway") }
     var modelCatalog by remember { mutableStateOf<JSONArray?>(null) }
     var imagePrompt by remember { mutableStateOf("") }
@@ -178,6 +183,10 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
         balance = w.optString("balance", "—")
         val m = api("/v1/models")
         model = m.optString("model_label", m.optString("model_id", "—"))
+        activeModelId = m.optString("model_id", "")
+        activeModelProvider = m.optString("provider", "inferway")
+        selectedCatalogProvider = activeModelProvider
+        modelSelectable = m.optBoolean("selectable", false)
     }
 
     LaunchedEffect(token) {
@@ -201,7 +210,7 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                 Column {
                     Text("Drn AI", fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                    Text("Android • 4.2.0", color = Color(0xFF9BA7C4), fontSize = 12.sp)
+                    Text("Android • 4.2.1", color = Color(0xFF9BA7C4), fontSize = 12.sp)
                 }
                 AssistChip(onClick = {
                     scope.launch { busy = true; try { refresh(); status = "به‌روزرسانی شد." } catch(e: Exception) { status = e.message ?: "خطا" }; busy = false }
@@ -313,20 +322,6 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                             }
                         }) { Text("+ گفت‌وگوی جدید") }
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(enabled = !busy, onClick = {
-                            documentPicker.launch(arrayOf("application/pdf", "text/plain", "text/markdown", "text/csv", "application/json"))
-                        }) { Text(if (documentName.isBlank()) "پیوست فایل" else "فایل: $documentName") }
-                        if (documentId.isNotBlank()) {
-                            TextButton(onClick = {
-                            val id = documentId
-                            scope.launch {
-                                try { api("/v1/documents/$id", "DELETE") } catch (_: Exception) { }
-                                documentId = ""; documentName = ""
-                            }
-                        }) { Text("حذف") }
-                        }
-                    }
                     LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(lines) { line ->
                             val mine = line.role == "user"
@@ -339,10 +334,114 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                             }
                         }
                     }
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box {
+                            OutlinedButton(
+                                enabled = modelSelectable && !busy,
+                                onClick = {
+                                    scope.launch {
+                                        busy = true
+                                        try {
+                                            modelCatalog = api("/v1/models?provider=$activeModelProvider")
+                                                .optJSONArray("models") ?: JSONArray()
+                                            modelMenuExpanded = true
+                                        } catch (e: Exception) {
+                                            status = e.message ?: "دریافت فهرست مدل‌ها ناموفق بود."
+                                        }
+                                        busy = false
+                                    }
+                                }
+                            ) { Text("مدل: $model", maxLines = 1) }
+                            DropdownMenu(
+                                expanded = modelMenuExpanded,
+                                onDismissRequest = { modelMenuExpanded = false }
+                            ) {
+                                val catalog = modelCatalog
+                                if (catalog != null) {
+                                    for (index in 0 until catalog.length()) {
+                                        val item = catalog.optJSONObject(index) ?: continue
+                                        val modelId = item.optString("id")
+                                        DropdownMenuItem(
+                                            text = {
+                                                Column {
+                                                    Text(item.optString("label", modelId))
+                                                    val modelStatus = item.optString("status")
+                                                    if (modelStatus.isNotBlank()) {
+                                                        Text(modelStatus, color = Color(0xFF9BA7C4), fontSize = 11.sp)
+                                                    }
+                                                }
+                                            },
+                                            onClick = {
+                                                modelMenuExpanded = false
+                                                scope.launch {
+                                                    busy = true
+                                                    try {
+                                                        val result = api(
+                                                            "/v1/models",
+                                                            "POST",
+                                                            JSONObject()
+                                                                .put("provider", activeModelProvider)
+                                                                .put("model", modelId)
+                                                        )
+                                                        activeModelId = result.optString("model_id", modelId)
+                                                        activeModelProvider = result.optString("provider", activeModelProvider)
+                                                        model = result.optString("model_label", modelId)
+                                                        modelSelectable = true
+                                                        status = "مدل فعال تغییر کرد."
+                                                    } catch (e: Exception) {
+                                                        status = e.message ?: "تغییر مدل ناموفق بود."
+                                                    }
+                                                    busy = false
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.weight(1f))
+                        TextButton(
+                            enabled = !busy,
+                            onClick = {
+                                documentPicker.launch(
+                                    arrayOf(
+                                        "application/pdf",
+                                        "text/plain",
+                                        "text/markdown",
+                                        "text/csv",
+                                        "application/json"
+                                    )
+                                )
+                            }
+                        ) {
+                            Text(if (documentName.isBlank()) "پیوست فایل" else "فایل: $documentName", maxLines = 1)
+                        }
+                        if (documentId.isNotBlank()) {
+                            TextButton(
+                                enabled = !busy,
+                                onClick = {
+                                    val id = documentId
+                                    scope.launch {
+                                        try { api("/v1/documents/$id", "DELETE") } catch (_: Exception) { }
+                                        documentId = ""
+                                        documentName = ""
+                                    }
+                                }
+                            ) { Text("حذف") }
+                        }
+                    }
                     OutlinedTextField(
-                        value = chatInput, onValueChange = { chatInput = it },
-                        modifier = Modifier.fillMaxWidth(), placeholder = { Text("پیامت را بنویس...") },
-                        maxLines = 4
+                        value = chatInput,
+                        onValueChange = { chatInput = it },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 104.dp),
+                        placeholder = { Text("پیام وارد کنید") },
+                        minLines = 2,
+                        maxLines = 8,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(textAlign = TextAlign.Left)
                     )
                     Button(
                         enabled = chatInput.isNotBlank() && !busy,
