@@ -43,7 +43,9 @@ jobs:
       - name: Install Android SDK 35 and accept licenses
         shell: bash
         run: |
-          yes | "$SDKMANAGER" --licenses
+          # Feed a finite number of affirmative responses; an infinite 'yes'
+          # process can receive SIGPIPE after sdkmanager has accepted all licenses.
+          printf 'y\n%.0s' {1..100} | "$SDKMANAGER" --licenses
           "$SDKMANAGER" --install "platforms;android-35" "build-tools;35.0.0" "platform-tools"
 
       - name: Set up compatible Gradle
@@ -58,7 +60,7 @@ jobs:
       - name: Upload debug APK
         uses: actions/upload-artifact@v6
         with:
-          name: DrnAI-4.2.2-debug-apk
+          name: DrnAI-4.2.3-debug-apk
           path: android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
