@@ -10,6 +10,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -32,6 +34,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import kotlinx.coroutines.Dispatchers
@@ -356,49 +365,80 @@ private fun DrnApp(getToken: () -> String?, saveToken: (String) -> Unit, clearTo
                                     }
                                 }
                             ) { Text("مدل: $model", maxLines = 1) }
-                            DropdownMenu(
-                                expanded = modelMenuExpanded,
-                                onDismissRequest = { modelMenuExpanded = false }
-                            ) {
-                                val catalog = modelCatalog
-                                if (catalog != null) {
-                                    for (index in 0 until catalog.length()) {
-                                        val item = catalog.optJSONObject(index) ?: continue
-                                        val modelId = item.optString("id")
-                                        DropdownMenuItem(
-                                            text = {
-                                                Column {
-                                                    Text(item.optString("label", modelId))
-                                                    val modelStatus = item.optString("status")
-                                                    if (modelStatus.isNotBlank()) {
-                                                        Text(modelStatus, color = Color(0xFF9BA7C4), fontSize = 11.sp)
-                                                    }
-                                                }
-                                            },
-                                            onClick = {
-                                                modelMenuExpanded = false
-                                                scope.launch {
-                                                    busy = true
-                                                    try {
-                                                        val result = api(
-                                                            "/v1/models",
-                                                            "POST",
-                                                            JSONObject()
-                                                                .put("provider", activeModelProvider)
-                                                                .put("model", modelId)
-                                                        )
-                                                        activeModelId = result.optString("model_id", modelId)
-                                                        activeModelProvider = result.optString("provider", activeModelProvider)
-                                                        model = result.optString("model_label", modelId)
-                                                        modelSelectable = true
-                                                        status = "مدل فعال تغییر کرد."
-                                                    } catch (e: Exception) {
-                                                        status = e.message ?: "تغییر مدل ناموفق بود."
-                                                    }
-                                                    busy = false
+                            if (modelMenuExpanded) {
+                                Popup(
+                                    popupPositionProvider = object : PopupPositionProvider {
+                                        override fun calculatePosition(
+                                            anchorBounds: IntRect,
+                                            windowSize: IntSize,
+                                            layoutDirection: LayoutDirection,
+                                            popupContentSize: IntSize
+                                        ): IntOffset {
+                                            val preferredX = if (layoutDirection == LayoutDirection.Rtl) {
+                                                anchorBounds.right - popupContentSize.width
+                                            } else {
+                                                anchorBounds.left
+                                            }
+                                            val maxX = (windowSize.width - popupContentSize.width).coerceAtLeast(0)
+                                            val x = preferredX.coerceIn(0, maxX)
+                                            val y = (anchorBounds.top - popupContentSize.height - 8).coerceAtLeast(0)
+                                            return IntOffset(x, y)
+                                        }
+                                    },
+                                    onDismissRequest = { modelMenuExpanded = false },
+                                    properties = PopupProperties(focusable = true)
+                                ) {
+                                    Surface(
+                                        modifier = Modifier
+                                            .widthIn(min = 220.dp, max = 320.dp)
+                                            .heightIn(max = 320.dp),
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        shadowElevation = 10.dp
+                                    ) {
+                                        Column(Modifier.verticalScroll(rememberScrollState())) {
+                                            val catalog = modelCatalog
+                                            if (catalog != null) {
+                                                for (index in 0 until catalog.length()) {
+                                                    val item = catalog.optJSONObject(index) ?: continue
+                                                    val modelId = item.optString("id")
+                                                    DropdownMenuItem(
+                                                        text = {
+                                                            Column {
+                                                                Text(item.optString("label", modelId))
+                                                                val modelStatus = item.optString("status")
+                                                                if (modelStatus.isNotBlank()) {
+                                                                    Text(modelStatus, color = Color(0xFF9BA7C4), fontSize = 11.sp)
+                                                                }
+                                                            }
+                                                        },
+                                                        onClick = {
+                                                            modelMenuExpanded = false
+                                                            scope.launch {
+                                                                busy = true
+                                                                try {
+                                                                    val result = api(
+                                                                        "/v1/models",
+                                                                        "POST",
+                                                                        JSONObject()
+                                                                            .put("provider", activeModelProvider)
+                                                                            .put("model", modelId)
+                                                                    )
+                                                                    activeModelId = result.optString("model_id", modelId)
+                                                                    activeModelProvider = result.optString("provider", activeModelProvider)
+                                                                    model = result.optString("model_label", modelId)
+                                                                    modelSelectable = true
+                                                                    status = "مدل فعال تغییر کرد."
+                                                                } catch (e: Exception) {
+                                                                    status = e.message ?: "تغییر مدل ناموفق بود."
+                                                                }
+                                                                busy = false
+                                                            }
+                                                        }
+                                                    )
                                                 }
                                             }
-                                        )
+                                        }
                                     }
                                 }
                             }
