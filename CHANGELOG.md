@@ -1,10 +1,14 @@
 # Changelog
 
+## 4.2.3
+
+- Fixed Android SDK license acceptance in GitHub Actions by replacing the unbounded `yes` pipe with a finite set of affirmative responses, avoiding a false failure from SIGPIPE/Broken pipe.
+- Incremented Android `versionCode` to 423 and `versionName` to 4.2.3 for this CI correction.
+
 ## 4.2.2
 
 - Fixed Android SDK discovery in the GitHub Actions build workflow by locating `sdkmanager` under `ANDROID_HOME` and adding its directory to `PATH`.
 - Incremented Android `versionCode` to 422 and `versionName` to 4.2.2 for this CI correction release.
-
 
 ## 4.2.1
 
