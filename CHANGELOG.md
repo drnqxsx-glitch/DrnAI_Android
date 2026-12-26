@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.2.2
+
+- Fixed Android SDK discovery in the GitHub Actions build workflow by locating `sdkmanager` under `ANDROID_HOME` and adding its directory to `PATH`.
+- Incremented Android `versionCode` to 422 and `versionName` to 4.2.2 for this CI correction release.
+
+
 ## 4.2.1
 
 - Reworked the Android chat composer into a taller, two-line-minimum message field with the Persian placeholder «پیام وارد کنید».
